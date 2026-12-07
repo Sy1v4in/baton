@@ -214,6 +214,22 @@ describe("GitHubBoard", () => {
     });
   });
 
+  it("applies the unowned predicate only in the configured trigger state", async () => {
+    const { fetch } = fakeGitHub({ ProjectFields: [projectFields], ListItems: [itemsPage([issueItem({ number: 7, status: "Backlog", assignees: ["Sy1v4in"] })])] });
+    const board = new GitHubBoard({
+      token: "ghp_test",
+      owner: "Sy1v4in",
+      repo: "psst",
+      projectNumber: 1,
+      triggerState: "Backlog",
+      fetch,
+    });
+
+    const cards = await board.listCards({ states: ["Backlog"], label: "ready-for-agent" });
+
+    expect(cards).toEqual([]);
+  });
+
   it("surfaces GraphQL errors", async () => {
     const { board } = fakeGitHub({ ListItems: [{ errors: [{ message: "Authentication required" }] }] });
 

@@ -89,14 +89,16 @@ function common(env: NodeJS.ProcessEnv, kind: "linear" | "github") {
       rules: defaultRules(kind, env.AGENT_MODEL ?? "sonnet"),
       label: env.AGENT_LABEL ?? (kind === "github" ? "ready-for-agent" : "agent"),
       cloudLabel: env.CLOUD_LABEL ?? "agent:cloud",
-      maxConcurrent: positiveNumber(env, "MAX_CONCURRENT", 2),
+      maxConcurrent: positiveInt(env, "MAX_CONCURRENT", 2),
     },
   };
 }
 
-function positiveInt(env: NodeJS.ProcessEnv, key: string): number {
-  const value = Number(env[key]);
-  if (!Number.isInteger(value) || value <= 0) throw new Error(`${key} must be a positive integer, got "${env[key]}"`);
+function positiveInt(env: NodeJS.ProcessEnv, key: string, fallback?: number): number {
+  const raw = env[key];
+  if (raw === undefined || raw === "") return fallback ?? Number.NaN;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) throw new Error(`${key} must be a positive integer, got "${raw}"`);
   return value;
 }
 

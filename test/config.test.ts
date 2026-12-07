@@ -34,6 +34,10 @@ describe("loadConfig", () => {
   it("rejects a non-positive poll interval", () => {
     expect(() => loadConfig({ ...required, POLL_INTERVAL_SECONDS: "0" })).toThrow("POLL_INTERVAL_SECONDS");
   });
+
+  it("rejects a fractional maximum concurrency", () => {
+    expect(() => loadConfig({ ...required, MAX_CONCURRENT: "2.5" })).toThrow("MAX_CONCURRENT must be a positive integer");
+  });
 });
 
 describe("loadConfig with a GitHub board", () => {
