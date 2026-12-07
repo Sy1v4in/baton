@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `states()` returns the project's Status option names
 - [ ] Card listings respect states + label gate, exclude drafts and pull requests, apply the no-assignee/no-Driver condition on `Ready`, and follow pagination

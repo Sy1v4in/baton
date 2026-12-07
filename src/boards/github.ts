@@ -1,0 +1,250 @@
+import type { Board, Card, CardQuery } from "../board.ts";
+import { graphqlRequest } from "../github/graphql.ts";
+
+const PAGE_SIZE = 100;
+
+const PROJECT_FIELDS = `
+  query ProjectFields($login: String!, $number: Int!) {
+    user(login: $login) {
+      projectV2(number: $number) {
+        id
+        fields(first: 50) {
+          nodes {
+            ... on ProjectV2SingleSelectField { name id options { id name } }
+            ... on ProjectV2FieldCommon { name id }
+          }
+        }
+      }
+    }
+  }`;
+
+const LIST_ITEMS = `
+  query ListItems($login: String!, $number: Int!, $cursor: String) {
+    user(login: $login) {
+      projectV2(number: $number) {
+        items(first: ${PAGE_SIZE}, after: $cursor) {
+          nodes {
+            id
+            content {
+              __typename
+              ... on Issue {
+                id number title body url
+                labels(first: 30) { nodes { name } }
+                assignees(first: 30) { nodes { login } }
+                repository { nameWithOwner }
+              }
+            }
+            status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+            driver: fieldValueByName(name: "Driver") { ... on ProjectV2ItemFieldTextValue { text } }
+          }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+    }
+  }`;
+
+const VIEWER = `
+  query Viewer {
+    viewer { id login }
+  }`;
+
+const UPDATE_ITEM = `
+  mutation UpdateItem($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) {
+    updateProjectV2ItemFieldValue(input: {
+      projectId: $projectId, itemId: $itemId, fieldId: $fieldId, value: { singleSelectOptionId: $optionId }
+    }) { projectV2Item { id } }
+  }`;
+
+const COMMENT_ON_ISSUE = `
+  mutation CommentOnIssue($issueId: ID!, $body: String!) {
+    addComment(input: { subjectId: $issueId, body: $body }) { subject { id } }
+  }`;
+
+const ADD_ASSIGNEES = `
+  mutation AddAssignees($issueId: ID!, $userIds: [ID!]!) {
+    addAssigneesToAssignable(input: { assignableId: $issueId, assigneeIds: $userIds }) { assignable { id } }
+  }`;
+
+const SET_DRIVER = `
+  mutation SetDriver($projectId: ID!, $itemId: ID!, $fieldId: ID!, $text: String!) {
+    updateProjectV2ItemFieldValue(input: {
+      projectId: $projectId, itemId: $itemId, fieldId: $fieldId, value: { text: $text }
+    }) { projectV2Item { id } }
+  }`;
+
+type FieldNode = { name: string; id: string; options?: { id: string; name: string }[] };
+
+type ProjectInfo = {
+  projectId: string;
+  statusFieldId: string;
+  optionIdByName: Map<string, string>;
+  driverFieldId: string | null;
+};
+
+type IssueContent = {
+  __typename: string;
+  id: string;
+  number: number;
+  title: string;
+  body: string | null;
+  url: string;
+  labels: { nodes: { name: string }[] };
+  assignees: { nodes: { login: string }[] };
+  repository: { nameWithOwner: string };
+};
+
+type ItemNode = {
+  id: string;
+  content: IssueContent | null;
+  status: { name: string } | null;
+  driver: { text: string } | null;
+};
+
+type ItemsPayload = {
+  user: { projectV2: { items: { nodes: ItemNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } } };
+};
+
+export type GitHubBoardOptions = {
+  token: string;
+  /** Owner login and repository name the board's cards belong to. */
+  owner: string;
+  repo: string;
+  /** The GitHub project (Projects v2) number under the owner. */
+  projectNumber: number;
+  /** Name of the project field holding the agent the card was handed to. */
+  driverField?: string;
+  fetch?: typeof fetch;
+};
+
+/**
+ * One GitHub Projects v2 board. A card is an issue of the repository; its state is the value of the
+ * project's Status single-select field, never the issue's open/closed state.
+ */
+export class GitHubBoard implements Board {
+  private readonly token: string;
+  private readonly owner: string;
+  private readonly repo: string;
+  private readonly projectNumber: number;
+  private readonly driverField: string;
+  private readonly fetch: typeof fetch;
+  private projectInfoPromise?: Promise<ProjectInfo>;
+  private readonly itemIdByIssueId = new Map<string, string>();
+
+  constructor(options: GitHubBoardOptions) {
+    this.token = options.token;
+    this.owner = options.owner;
+    this.repo = options.repo;
+    this.projectNumber = options.projectNumber;
+    this.driverField = options.driverField ?? "Driver";
+    this.fetch = options.fetch ?? globalThis.fetch;
+  }
+
+  async states(): Promise<string[]> {
+    return [...(await this.projectInfo()).optionIdByName.keys()];
+  }
+
+  async listCards(query: CardQuery): Promise<Card[]> {
+    const wantedRepo = `${this.owner}/${this.repo}`;
+    const cards: Card[] = [];
+    let cursor: string | null = null;
+    do {
+      const data = await this.request<ItemsPayload>(LIST_ITEMS, {
+        login: this.owner,
+        number: this.projectNumber,
+        cursor,
+      });
+      const page: ItemsPayload["user"]["projectV2"]["items"] = data.user.projectV2.items;
+      for (const item of page.nodes) {
+        const issue = item.content?.__typename === "Issue" ? item.content : null;
+        if (!issue) continue;
+        if (issue.repository.nameWithOwner !== wantedRepo) continue;
+        if (query.label !== undefined && !issue.labels.nodes.some((label) => label.name === query.label)) continue;
+        const state = item.status?.name ?? "";
+        if (!query.states.includes(state)) continue;
+        // A Ready card that is owned is deliberately left alone: only unowned cards are dispatched.
+        if (state === "Ready" && (issue.assignees.nodes.length > 0 || item.driver?.text)) continue;
+        this.itemIdByIssueId.set(issue.id, item.id);
+        cards.push({
+          id: issue.id,
+          key: String(issue.number),
+          title: issue.title,
+          description: issue.body ?? "",
+          state,
+          labels: issue.labels.nodes.map((label) => label.name),
+          url: issue.url,
+        });
+      }
+      cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+    } while (cursor !== null);
+    return cards;
+  }
+
+  async moveCard(cardId: string, state: string): Promise<void> {
+    const info = await this.projectInfo();
+    const optionId = info.optionIdByName.get(state);
+    if (!optionId) throw new Error(`GitHub project ${this.projectNumber} has no state "${state}"`);
+    await this.request<{ updateProjectV2ItemFieldValue: { projectV2Item: { id: string } } }>(UPDATE_ITEM, {
+      projectId: info.projectId,
+      itemId: await this.itemId(cardId),
+      fieldId: info.statusFieldId,
+      optionId,
+    });
+  }
+
+  async comment(cardId: string, markdown: string, author: string): Promise<void> {
+    const body = `**[agent:${author}]**\n\n${markdown}`;
+    await this.request<{ addComment: { subject: { id: string } } }>(COMMENT_ON_ISSUE, { issueId: cardId, body });
+  }
+
+  async claim(cardId: string, driver: string): Promise<void> {
+    const info = await this.projectInfo();
+    if (!info.driverFieldId) throw new Error(`GitHub project ${this.projectNumber} has no "${this.driverField}" field`);
+    const [viewerData, itemId] = await Promise.all([
+      this.request<{ viewer: { id: string; login: string } }>(VIEWER, {}),
+      this.itemId(cardId),
+    ]);
+    await this.request<{ addAssigneesToAssignable: { assignable: { id: string } } }>(ADD_ASSIGNEES, {
+      issueId: cardId,
+      userIds: [viewerData.viewer.id],
+    });
+    await this.request<{ updateProjectV2ItemFieldValue: { projectV2Item: { id: string } } }>(SET_DRIVER, {
+      projectId: info.projectId,
+      itemId,
+      fieldId: info.driverFieldId,
+      text: driver,
+    });
+  }
+
+  /** Cards are issues: the dispatcher lists the project before acting, so the mapping is always warm. */
+  private async itemId(cardId: string): Promise<string> {
+    const itemId = this.itemIdByIssueId.get(cardId);
+    if (!itemId) throw new Error(`GitHub item for issue ${cardId} is not cached; list the project first`);
+    return itemId;
+  }
+
+  private projectInfo(): Promise<ProjectInfo> {
+    this.projectInfoPromise ??= this.request<{
+      user: { projectV2: { id: string; fields: { nodes: FieldNode[] } } };
+    }>(PROJECT_FIELDS, { login: this.owner, number: this.projectNumber })
+      .then((data) => {
+        const status = data.user.projectV2.fields.nodes.find((node) => node.options !== undefined && node.name === "Status");
+        if (!status?.options) throw new Error(`GitHub project ${this.projectNumber} has no Status field`);
+        const driver = data.user.projectV2.fields.nodes.find((node) => node.name === this.driverField);
+        return {
+          projectId: data.user.projectV2.id,
+          statusFieldId: status.id,
+          optionIdByName: new Map(status.options.map((option) => [option.name, option.id])),
+          driverFieldId: driver?.id ?? null,
+        };
+      })
+      .catch((error: unknown) => {
+        this.projectInfoPromise = undefined;
+        throw error;
+      });
+    return this.projectInfoPromise;
+  }
+
+  private request<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+    return graphqlRequest<T>(this.fetch, this.token, query, variables);
+  }
+}
