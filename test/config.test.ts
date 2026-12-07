@@ -22,6 +22,17 @@ describe("loadConfig", () => {
     });
   });
 
+  it("exposes a host credential helper without forwarding it to the agent", () => {
+    const config = loadConfig({
+      ...required,
+      ANTHROPIC_BASE_URL: "https://litellm.example",
+      ANTHROPIC_AUTH_TOKEN_HELPER: "gcloud auth print-identity-token --audiences=x",
+    });
+
+    expect(config.authTokenHelper).toBe("gcloud auth print-identity-token --audiences=x");
+    expect(config.agentEnv).toEqual({ ANTHROPIC_BASE_URL: "https://litellm.example" });
+  });
+
   it("defaults to the MEN team, the agent label and a 30 second poll", () => {
     const config = loadConfig(required);
 

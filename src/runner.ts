@@ -1,6 +1,8 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { claudeCode, Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import type { AgentJob, AgentOutcome, AgentRunner } from "./dispatcher.ts";
@@ -32,11 +34,26 @@ export function promptFor(rule: Rule, labels: string[]): string {
 
 export type SandboxFactories = Record<SandboxTarget, (extras: SandboxExtras) => Promise<PreparedSandbox>>;
 
+/**
+ * The host runs the mode's credential helper (it needs the host's toolchain and tokens, which the
+ * sandbox cannot see) and hands the sandbox the static result, so Claude Code never has to resolve
+ * a helper of its own.
+ */
+const execFileAsync = promisify(execFile);
+
+export async function bearerToken(command: string): Promise<string | undefined> {
+  const { stdout } = await execFileAsync("/bin/sh", ["-c", command]);
+  const token = stdout.trim();
+  return token || undefined;
+}
+
 export type SandcastleRunnerOptions = {
   /** Host checkout the agents work on. Each card gets its own branch and worktree under `.sandcastle/`. */
   repoPath: string;
   /** Model credentials and gateway settings. Sandboxes hide `~/.claude`, so they must be passed explicitly. */
   agentEnv: Record<string, string>;
+  /** Optional host command whose stdout becomes the agent's `ANTHROPIC_AUTH_TOKEN`, refreshed per run. */
+  authTokenHelper?: string;
   sandboxes: SandboxFactories;
   /** Root of the vendored skills pool and role manifests. Resolved relative to the package by default. */
   skillsPath?: string;
@@ -54,10 +71,15 @@ export class SandcastleRunner implements AgentRunner {
     const branch = branchFor(card.key);
     const { extras, stagingDir } = await this.prepareSkills(rule);
     const sandbox = await this.options.sandboxes[target](extras);
+    const agentEnv = { ...this.options.agentEnv, ...sandbox.agentEnv };
+    if (this.options.authTokenHelper) {
+      const token = await bearerToken(this.options.authTokenHelper);
+      if (token) agentEnv.ANTHROPIC_AUTH_TOKEN = token;
+    }
     try {
       const result = await run({
         name: card.key,
-        agent: claudeCode(rule.model, { env: { ...this.options.agentEnv, ...sandbox.agentEnv } }),
+        agent: claudeCode(rule.model, { env: agentEnv }),
         sandbox: sandbox.provider,
         cwd: this.options.repoPath,
         branchStrategy: { type: "branch", branch },
