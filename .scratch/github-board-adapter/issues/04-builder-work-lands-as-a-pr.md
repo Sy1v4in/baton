@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 (the shared GraphQL request helper), 03 (the publisher contract the dispatcher invokes)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] A successful publish pushes the branch and opens the pull request with the right title, body and "Part of #N" reference, then returns its url
 - [ ] The push reuses the repository's existing remote and never embeds credentials in the request
