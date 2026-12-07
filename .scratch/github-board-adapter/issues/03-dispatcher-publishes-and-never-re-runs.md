@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] A `done` outcome is published before the card moves, and the comment includes the returned pull request url
 - [ ] A failing publish sends the card to the failure state with an explanation and never re-runs the agent
