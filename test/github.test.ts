@@ -197,7 +197,7 @@ describe("GitHubBoard", () => {
       ProjectFields: [projectFields],
       ListItems: [itemsPage([issueItem({ number: 7 })])],
       Viewer: [viewer],
-      AddAssignees: [{ data: { addAssigneesToAssignable: { assignable: { id: "issue-7" } } } }],
+      AddAssignees: [{ data: { addAssigneesToAssignable: { assignable: { assignees: { totalCount: 1 } } } } }],
       SetDriver: [{ data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: "item-7" } } } }],
     });
     await board.listCards({ states: ["Ready"] });

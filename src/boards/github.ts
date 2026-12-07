@@ -60,9 +60,11 @@ const COMMENT_ON_ISSUE = `
     addComment(input: { subjectId: $issueId, body: $body }) { subject { id } }
   }`;
 
+// The Assignable interface exposes assignees but not id (Node's id), so select a concrete field
+// to confirm the call; the returned value is unused anyway.
 const ADD_ASSIGNEES = `
   mutation AddAssignees($issueId: ID!, $userIds: [ID!]!) {
-    addAssigneesToAssignable(input: { assignableId: $issueId, assigneeIds: $userIds }) { assignable { id } }
+    addAssigneesToAssignable(input: { assignableId: $issueId, assigneeIds: $userIds }) { assignable { assignees { totalCount } } }
   }`;
 
 const SET_DRIVER = `
@@ -207,7 +209,7 @@ export class GitHubBoard implements Board {
       this.request<{ viewer: { id: string; login: string } }>(VIEWER, {}),
       this.itemId(cardId),
     ]);
-    await this.request<{ addAssigneesToAssignable: { assignable: { id: string } } }>(ADD_ASSIGNEES, {
+    await this.request<{ addAssigneesToAssignable: { assignable: { assignees: { totalCount: number } } } }>(ADD_ASSIGNEES, {
       issueId: cardId,
       userIds: [viewerData.viewer.id],
     });
