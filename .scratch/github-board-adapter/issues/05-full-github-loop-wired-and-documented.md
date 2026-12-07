@@ -4,7 +4,7 @@
 
 **Blocked by:** 01, 02, 03, 04
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] The entry point builds the configured board and publisher from the environment
 - [ ] A local smoke run of the whole loop succeeds against a repository on the machine

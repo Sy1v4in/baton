@@ -1,19 +1,44 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Board } from "./board.ts";
+import { GitHubBoard } from "./boards/github.ts";
 import { LinearBoard } from "./boards/linear.ts";
+import type { AppConfig } from "./config.ts";
 import { loadConfig } from "./config.ts";
 import { Dispatcher } from "./dispatcher.ts";
 import { validateConfig } from "./rules.ts";
 import { defaultSandboxes, SandcastleRunner } from "./runner.ts";
+import { GitHubPublisher } from "./publisher.ts";
+
+function buildBoard(config: AppConfig): Board {
+  if (config.board.kind === "github") {
+    return new GitHubBoard(config.board.github);
+  }
+  return new LinearBoard(config.board.linear);
+}
+
+function describeBoard(config: AppConfig): string {
+  if (config.board.kind === "github") {
+    const github = config.board.github;
+    return `GitHub project #${github.projectNumber} on ${github.owner}/${github.repo}`;
+  }
+  return `Linear team ${config.board.linear.teamKey}`;
+}
 
 const config = loadConfig(process.env);
-if (config.board.kind === "github") {
-  throw new Error("BOARD=github: the GitHub board adapter is not implemented yet");
-}
-const board = new LinearBoard(config.board.linear);
+const board = buildBoard(config);
 validateConfig(config.dispatcher, await board.states());
 
 const runner = new SandcastleRunner({ repoPath: config.repoPath, agentEnv: config.agentEnv, sandboxes: defaultSandboxes });
-const dispatcher = new Dispatcher(board, runner, config.dispatcher);
+const publisher =
+  config.board.kind === "github"
+    ? new GitHubPublisher({
+        token: config.board.github.token,
+        owner: config.board.github.owner,
+        repo: config.board.github.repo,
+        repoPath: config.repoPath,
+      })
+    : undefined;
+const dispatcher = new Dispatcher(board, runner, config.dispatcher, publisher);
 
 // First signal stops gracefully (agents report on their cards); a second one kills the process.
 const shutdown = new AbortController();
@@ -21,7 +46,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => 
 
 const watched = config.dispatcher.rules.map((rule) => `"${rule.trigger}" -> ${rule.role}`).join(", ");
 console.info(
-  `Watching Linear team ${config.board.linear.teamKey} (label "${config.dispatcher.label}") every ${config.pollIntervalMs / 1000}s: ${watched}`,
+  `Watching ${describeBoard(config)} (label "${config.dispatcher.label}") every ${config.pollIntervalMs / 1000}s: ${watched}`,
 );
 if (Object.keys(config.agentEnv).length === 0) {
   console.warn("No model credentials found in the environment: agents will not be able to reach a model.");
