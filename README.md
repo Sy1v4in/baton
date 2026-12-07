@@ -43,7 +43,7 @@ La condition « non-propriété » s'applique à GitHub : la carte n'a ni assign
 - **Claim** : `In progress`, assignee = propriétaire du token, `Driver` = nom du modèle (champ texte du projet, nom configurable).
 - **Succès** : l'hôte pousse `agent/<numéro>` vers `origin` et ouvre la PR (« Part of #N », jamais `Closes`) puis passe la carte en `In review`. Échec de publication : 3 tentatives avec backoff, puis `Blocked`.
 - **Workflow par label** : une carte `spec` suit `/implement-spec` (spec découpée en tickets, implémentée sur une branche d'intégration, que l'agent rend pour publication), une carte `task` suit `/implement` — sélectionnés par `promptByLabel` dans la règle.
-- **Un processus par repo** : un token fine-grained scopé au repo (Projects read/write, Contents read/write, Pull requests read/write, Metadata read) → un dispatcher par repo, chacun son `.env`.
+- **Un processus par repo** : un token fine-grained scopé au repo — Account : *Projects* (read/write) ; Repository : *Issues* (read/write), *Pull requests* (read/write), *Contents* (read/write, si le push passe par le token) — Metadata (read) obligatoire. Un dispatcher par repo, chacun son `.env`.
 
 ## Lancer
 
