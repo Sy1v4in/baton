@@ -4,7 +4,7 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] The rule maps card labels to prompts (`spec` → implement-spec, `task` → implement); unknown labels fall back to the rule's default prompt
 - [ ] The delegating prompts embed the card content and explicitly skip tracker steps
