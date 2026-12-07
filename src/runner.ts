@@ -10,6 +10,8 @@ import { defaultSkillsPath, loadManifest, stageSkills, type SandboxExtras } from
 const agentResultSchema = z.object({
   status: z.enum(["done", "blocked"]),
   summary: z.string().min(1),
+  /** The branch holding the work when it is not the default agent/<card-key> (a spec's integration branch). */
+  branch: z.string().min(1).optional(),
 });
 
 /** What one run needs from a sandbox target: the provider, extra agent env, and cleanup once the run is over. */
@@ -18,6 +20,15 @@ export type PreparedSandbox = {
   agentEnv?: Record<string, string>;
   dispose?: () => Promise<void>;
 };
+
+/** The prompt for a card: the one mapped to one of its labels, else the rule's default. */
+export function promptFor(rule: Rule, labels: string[]): string {
+  for (const label of labels) {
+    const file = rule.promptByLabel?.[label];
+    if (file) return file;
+  }
+  return rule.promptFile;
+}
 
 export type SandboxFactories = Record<SandboxTarget, (extras: SandboxExtras) => Promise<PreparedSandbox>>;
 
@@ -50,7 +61,7 @@ export class SandcastleRunner implements AgentRunner {
         sandbox: sandbox.provider,
         cwd: this.options.repoPath,
         branchStrategy: { type: "branch", branch },
-        promptFile: rule.promptFile,
+        promptFile: promptFor(rule, card.labels),
         // Prompt arguments are inert text in Sandcastle, so card content cannot inject shell commands.
         promptArgs: {
           CARD_KEY: card.key,
@@ -60,7 +71,10 @@ export class SandcastleRunner implements AgentRunner {
         output: Output.object({ tag: "result", schema: agentResultSchema, maxRetries: 1 }),
         signal,
       });
-      return { ...result.output, branch, commits: result.commits.map((commit) => commit.sha) };
+      // The agent may report the branch its work lives on (a spec's integration branch);
+      // otherwise the default agent/<card-key> is where the host publishes from.
+      const publishBranch = result.output.branch ?? branch;
+      return { ...result.output, branch: publishBranch, commits: result.commits.map((commit) => commit.sha) };
     } finally {
       await sandbox.dispose?.();
       if (stagingDir) await rm(stagingDir, { recursive: true, force: true });

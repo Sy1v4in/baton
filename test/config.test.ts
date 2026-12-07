@@ -28,6 +28,7 @@ describe("loadConfig", () => {
     expect(config.board.kind).toBe("linear");
     if (config.board.kind === "linear") expect(config.board.linear.teamKey).toBe("MEN");
     expect(config.dispatcher.label).toBe("agent");
+    expect(config.dispatcher.rules[0]?.promptByLabel).toBeUndefined();
     expect(config.pollIntervalMs).toBe(30_000);
   });
 
@@ -67,6 +68,10 @@ describe("loadConfig with a GitHub board", () => {
       claim: "In progress",
       success: "In review",
       failure: "Blocked",
+    });
+    expect(config.dispatcher.rules[0]?.promptByLabel).toMatchObject({
+      spec: expect.stringContaining("spec.md"),
+      task: expect.stringContaining("task.md"),
     });
   });
 

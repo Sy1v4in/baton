@@ -30,17 +30,20 @@ export type AppConfig = {
 /** State names match the board's Status options: MEN case on Linear, the real (lower-cased) options on GitHub. */
 function defaultRules(kind: "linear" | "github", model: string): Rule[] {
   const names = kind === "linear" ? { claim: "In Progress", success: "In Review" } : { claim: "In progress", success: "In review" };
-  return [
-    {
-      role: "builder",
-      trigger: "Ready",
-      claim: names.claim,
-      success: names.success,
-      failure: "Blocked",
-      promptFile: promptPath("builder"),
-      model,
-    },
-  ];
+  const builder: Rule = {
+    role: "builder",
+    trigger: "Ready",
+    claim: names.claim,
+    success: names.success,
+    failure: "Blocked",
+    promptFile: promptPath("builder"),
+    model,
+  };
+  if (kind === "github") {
+    // Spec cards implement the whole spec, task cards a single ticket; both delegate to the mounted skills.
+    builder.promptByLabel = { spec: promptPath("spec"), task: promptPath("task") };
+  }
+  return [builder];
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
