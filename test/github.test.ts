@@ -16,6 +16,7 @@ function fakeGitHub(answers: Record<string, unknown[]>) {
   };
   return {
     calls,
+    fetch,
     board: new GitHubBoard({ token: "ghp_test", owner: "Sy1v4in", repo: "psst", projectNumber: 1, fetch }),
   };
 }

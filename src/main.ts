@@ -11,7 +11,11 @@ import { GitHubPublisher } from "./publisher.ts";
 
 function buildBoard(config: AppConfig): Board {
   if (config.board.kind === "github") {
-    return new GitHubBoard(config.board.github);
+    return new GitHubBoard({
+      ...config.board.github,
+      // The unowned predicate follows the rules: only cards in a trigger state are dispatchable.
+      triggerState: config.dispatcher.rules[0]?.trigger,
+    });
   }
   return new LinearBoard(config.board.linear);
 }
