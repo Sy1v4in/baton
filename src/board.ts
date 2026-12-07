@@ -29,4 +29,10 @@ export interface Board {
   moveCard(cardId: string, state: string): Promise<void>;
   /** `author` is the agent role; adapters without agent identities render it in the body. */
   comment(cardId: string, markdown: string, author: string): Promise<void>;
+  /**
+   * Board-specific step run when the dispatcher claims a card, right after moving it to the claim
+   * state. On GitHub this assigns the token owner and writes the Driver field with the agent's model.
+   * Boards without ownership markers omit it and the dispatcher skips it.
+   */
+  claim?(cardId: string, driver: string): Promise<void>;
 }
