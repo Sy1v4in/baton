@@ -9,6 +9,8 @@ export type Rule = {
   success: string;
   failure: string;
   promptFile: string;
+  /** Cards whose labels match a key run that prompt instead; `promptFile` stays the fallback. */
+  promptByLabel?: Record<string, string>;
   model: string;
 };
 
