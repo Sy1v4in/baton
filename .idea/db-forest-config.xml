@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="db-forest-configuration">
+    <data version="2">.
+	1:0:0eeeb3b7-ba12-4134-b23b-0947c04d56ad:[RW] sunday-alpha
+	6:0:66b1f26b-2971-4266-aef8-9d1ce04039c2:[RO] sunday-production
+	----------------------------------------
+	2:1:04d0c36ff2c-2bd407f204129ca
+	3:1:782159dec1f-d75b689d1e0936e
+	4:1:921d344e3b5-544439a898959e0
+	5:1:c01e43abaf9-7aba03a56f0f457
+	7:6:c11eded06fa-7cbf3f58e1c9780
+	8:6:72ec2daf8d8-d86cb42d01c5546
+	9:6:afcd610578e-8bd7a6aab4c872a
+	10:6:c6463b034b0-eb96f1d052dc9ca
+		.</data>
+  </component>
+</project>
