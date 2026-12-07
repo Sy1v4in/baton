@@ -6,7 +6,10 @@ import { validateConfig } from "./rules.ts";
 import { defaultSandboxes, SandcastleRunner } from "./runner.ts";
 
 const config = loadConfig(process.env);
-const board = new LinearBoard(config.linear);
+if (config.board.kind === "github") {
+  throw new Error("BOARD=github: the GitHub board adapter is not implemented yet");
+}
+const board = new LinearBoard(config.board.linear);
 validateConfig(config.dispatcher, await board.states());
 
 const runner = new SandcastleRunner({ repoPath: config.repoPath, agentEnv: config.agentEnv, sandboxes: defaultSandboxes });
@@ -18,7 +21,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => 
 
 const watched = config.dispatcher.rules.map((rule) => `"${rule.trigger}" -> ${rule.role}`).join(", ");
 console.info(
-  `Watching Linear team ${config.linear.teamKey} (label "${config.dispatcher.label}") every ${config.pollIntervalMs / 1000}s: ${watched}`,
+  `Watching Linear team ${config.board.linear.teamKey} (label "${config.dispatcher.label}") every ${config.pollIntervalMs / 1000}s: ${watched}`,
 );
 if (Object.keys(config.agentEnv).length === 0) {
   console.warn("No model credentials found in the environment: agents will not be able to reach a model.");
