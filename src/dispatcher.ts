@@ -15,6 +15,11 @@ export interface AgentRunner {
   run(job: AgentJob, signal: AbortSignal): Promise<AgentOutcome>;
 }
 
+/** Publishes finished agent work (push the branch, open a pull request). Returns null on boards that publish nothing. */
+export interface Publisher {
+  publish(card: Card, outcome: AgentOutcome): Promise<{ url: string } | null>;
+}
+
 export type Logger = Pick<Console, "info" | "warn" | "error">;
 
 type RunningJob = {
@@ -37,12 +42,20 @@ export class Dispatcher {
   private readonly watchedStates: string[];
   private readonly board: Board;
   private readonly runner: AgentRunner;
+  private readonly publisher: Publisher | undefined;
   private readonly config: DispatcherConfig;
   private readonly log: Logger;
 
-  constructor(board: Board, runner: AgentRunner, config: DispatcherConfig, log: Logger = console) {
+  constructor(
+    board: Board,
+    runner: AgentRunner,
+    config: DispatcherConfig,
+    publisher: Publisher | undefined = undefined,
+    log: Logger = console,
+  ) {
     this.board = board;
     this.runner = runner;
+    this.publisher = publisher;
     this.config = config;
     this.log = log;
     this.ruleByTrigger = new Map(config.rules.map((rule) => [rule.trigger, rule]));
@@ -59,7 +72,7 @@ export class Dispatcher {
       try {
         const claimedBy = this.ruleByClaim.get(card.state);
         if (claimedBy) {
-          await this.requeueOrphan(card, claimedBy);
+          await this.staleClaim(card, claimedBy);
           continue;
         }
         const rule = this.ruleByTrigger.get(card.state);
@@ -93,11 +106,16 @@ export class Dispatcher {
     }
   }
 
-  /** A card left in a claim state with no agent behind it, typically after a dispatcher restart. */
-  private async requeueOrphan(card: Card, rule: Rule): Promise<void> {
-    this.log.warn(`${card.key}: found in "${card.state}" with no running agent, re-queuing to "${rule.trigger}"`);
-    await this.board.comment(card.id, "The dispatcher restarted while this card was being worked on. Re-queued.", rule.role);
-    await this.board.moveCard(card.id, rule.trigger);
+  /** A card left in a claim state with no agent behind it (restart, failed update): comment and block it. */
+  private async staleClaim(card: Card, rule: Rule): Promise<void> {
+    this.log.warn(`${card.key}: stale claim in "${card.state}", moving to "${rule.failure}"`);
+    await this.board.comment(
+      card.id,
+      "No agent is working on this card (dispatcher restart or failed update). Work may exist on the branch. " +
+        `Move the card back to "${rule.trigger}" to dispatch it again.`,
+      rule.role,
+    );
+    await this.board.moveCard(card.id, rule.failure);
   }
 
   private async start(card: Card, rule: Rule): Promise<void> {
@@ -106,6 +124,14 @@ export class Dispatcher {
     this.running.set(card.id, job);
     try {
       await this.board.moveCard(card.id, rule.claim);
+      if (this.board.claim) {
+        try {
+          await this.board.claim(card.id, rule.model);
+        } catch (error) {
+          // Ownership markers are cosmetic; a failed claim must not lose the run.
+          this.log.warn(`${card.key}: could not write ownership markers: ${describe(error)}`);
+        }
+      }
     } catch (error) {
       this.running.delete(card.id);
       throw error;
@@ -127,12 +153,25 @@ export class Dispatcher {
         return;
       }
       job.finishing = true;
-      const next = outcome.status === "done" ? rule.success : rule.failure;
-      await this.board.comment(card.id, formatOutcome(outcome), rule.role);
+      const success = outcome.status === "done";
+      let prUrl: string | null = null;
+      if (success && this.publisher) {
+        try {
+          prUrl = (await this.publisher.publish(card, outcome))?.url ?? null;
+        } catch (error) {
+          // The agent's work exists on the branch; publishing failed. Never re-run it.
+          await this.board.comment(card.id, `Publishing failed: ${describe(error)}`, rule.role);
+          await this.board.moveCard(card.id, rule.failure);
+          this.log.error(`${card.key}: ${rule.role} publishing failed: ${describe(error)}`);
+          return;
+        }
+      }
+      const next = success ? rule.success : rule.failure;
+      await this.board.comment(card.id, formatOutcome(outcome, prUrl), rule.role);
       await this.board.moveCard(card.id, next);
       this.log.info(`${card.key}: ${rule.role} ${outcome.status} -> "${next}"`);
     } catch (boardError) {
-      // The card stays in its claim state and is re-queued as an orphan on a later tick.
+      // The card stays in its claim state; a later tick turns it into a stale claim.
       this.log.error(`${card.key}: could not update the card: ${describe(boardError)}`);
     } finally {
       this.running.delete(card.id);
@@ -152,15 +191,16 @@ export class Dispatcher {
   }
 }
 
-export function formatOutcome(outcome: AgentOutcome): string {
+export function formatOutcome(outcome: AgentOutcome, prUrl: string | null = null): string {
   const commits = outcome.commits.length > 0 ? outcome.commits.map((sha) => `\`${sha.slice(0, 9)}\``).join(", ") : "none";
-  return [
+  const lines = [
     `**Status:** ${outcome.status}`,
     `**Branch:** \`${outcome.branch}\``,
     `**Commits:** ${commits}`,
-    "",
-    outcome.summary,
-  ].join("\n");
+  ];
+  if (prUrl) lines.push(`**Pull request:** ${prUrl}`);
+  lines.push("", outcome.summary);
+  return lines.join("\n");
 }
 
 function describe(value: unknown): string {

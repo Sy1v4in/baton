@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Card } from "../src/board.ts";
 import { InMemoryBoard } from "../src/boards/memory.ts";
-import { type AgentJob, type AgentOutcome, type AgentRunner, Dispatcher } from "../src/dispatcher.ts";
+import { type AgentJob, type AgentOutcome, type AgentRunner, type Publisher, Dispatcher } from "../src/dispatcher.ts";
 import type { DispatcherConfig, Rule } from "../src/rules.ts";
 
 const STATES = ["Backlog", "Ready", "In Progress", "In Review", "Reviewing", "Blocked", "Done"];
@@ -58,10 +58,31 @@ class ControlledRunner implements AgentRunner {
   }
 }
 
-function setup(cards: Card[], dispatcherConfig = config()) {
+/** A publisher recording what it was given, or failing with a set error. */
+class FakePublisher implements Publisher {
+  readonly calls: { card: Card; outcome: AgentOutcome }[] = [];
+  failWith?: Error;
+
+  async publish(card: Card, outcome: AgentOutcome): Promise<{ url: string } | null> {
+    if (this.failWith) throw this.failWith;
+    this.calls.push({ card, outcome });
+    return { url: "https://github.com/Sy1v4in/psst/pull/9" };
+  }
+}
+
+/** A board that records its ownership markers, as the GitHub adapter does. */
+class ClaimBoard extends InMemoryBoard {
+  readonly claims: { cardId: string; driver: string }[] = [];
+
+  async claim(cardId: string, driver: string): Promise<void> {
+    this.claims.push({ cardId, driver });
+  }
+}
+
+function setup(cards: Card[], dispatcherConfig = config(), publisher?: Publisher) {
   const board = new InMemoryBoard(STATES, cards);
   const runner = new ControlledRunner();
-  const dispatcher = new Dispatcher(board, runner, dispatcherConfig, silent);
+  const dispatcher = new Dispatcher(board, runner, dispatcherConfig, publisher, silent);
   return { board, runner, dispatcher };
 }
 
@@ -159,15 +180,54 @@ describe("Dispatcher", () => {
     expect(board.comments[0]?.markdown).toBe("Agent stopped: card was moved to a state the dispatcher does not watch.");
   });
 
-  it("re-queues a card left in a claim state with no agent, then runs it again", async () => {
+  it("moves a stale claim to the failure state with a comment instead of re-running the agent", async () => {
     const { board, runner, dispatcher } = setup([card("1", { state: "In Progress" })]);
 
     await dispatcher.tick();
-    expect(board.card("1").state).toBe("Ready");
-    expect(runner.runs).toHaveLength(0);
 
+    expect(board.card("1").state).toBe("Blocked");
+    expect(runner.runs).toHaveLength(0);
+    expect(board.comments[0]?.markdown).toContain("No agent is working on this card");
+  });
+
+  it("publishes a done outcome and links the pull request in the comment before moving the card", async () => {
+    const publisher = new FakePublisher();
+    const { board, runner, dispatcher } = setup([card("1")], config(), publisher);
+    await dispatcher.tick();
+
+    runner.runFor("1").finish(outcome("done", "Added the endpoint."));
+    await dispatcher.idle();
+
+    expect(publisher.calls).toHaveLength(1);
+    expect(publisher.calls[0]?.card.id).toBe("1");
+    expect(publisher.calls[0]?.outcome.branch).toBe("agent/men-1");
+    expect(board.comments[0]?.markdown).toContain("https://github.com/Sy1v4in/psst/pull/9");
+    expect(board.card("1").state).toBe("In Review");
+  });
+
+  it("moves a card to the failure state when publishing fails, without re-running the agent", async () => {
+    const publisher = new FakePublisher();
+    publisher.failWith = new Error("rate limited");
+    const { board, runner, dispatcher } = setup([card("1")], config(), publisher);
+    await dispatcher.tick();
+
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(board.card("1").state).toBe("Blocked");
+    expect(board.comments[0]?.markdown).toBe("Publishing failed: rate limited");
     await dispatcher.tick();
     expect(runner.runs).toHaveLength(1);
+  });
+
+  it("writes ownership markers through the board's claim step when it has one", async () => {
+    const board = new ClaimBoard(STATES, [card("1")]);
+    const runner = new ControlledRunner();
+    const dispatcher = new Dispatcher(board, runner, config(), undefined, silent);
+
+    await dispatcher.tick();
+
+    expect(board.claims).toEqual([{ cardId: "1", driver: "sonnet" }]);
   });
 
   it("sends cards carrying the cloud label to the cloud sandbox", async () => {
@@ -211,7 +271,7 @@ describe("Dispatcher", () => {
     }
     const board = new FlakyBoard(STATES, [card("1"), card("2")]);
     const runner = new ControlledRunner();
-    const dispatcher = new Dispatcher(board, runner, config(), silent);
+    const dispatcher = new Dispatcher(board, runner, config(), undefined, silent);
 
     await dispatcher.tick();
 
