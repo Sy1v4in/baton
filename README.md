@@ -45,6 +45,10 @@ La condition « non-propriété » s'applique à GitHub : la carte n'a ni assign
 - **Workflow par label** : une carte `spec` suit `/implement-spec` (spec découpée en tickets, implémentée sur une branche d'intégration, que l'agent rend pour publication), une carte `task` suit `/implement` — sélectionnés par `promptByLabel` dans la règle.
 - **Un processus par repo** : pour un board possédé par un compte utilisateur, un **PAT classic** avec les scopes `project` (Projects v2 lecture/écriture) et `repo` (issues, pull requests, push) — les fine-grained PATs ne peuvent pas accéder aux projets user-owned (gap documenté GitHub) ; pour un board d'organisation, fine-grained avec *Projects* (read/write) + *Issues/Pull requests* (read/write).
 
+## Accès au modèle
+
+La sandbox cache `~/.claude`, donc l'accès au modèle est configuré par variables d'environnement forwardées dans la sandbox (voir `.env.example`). Tout jeu de variables Claude Code fonctionne : une clé Anthropic (`ANTHROPIC_API_KEY`), OpenRouter (`ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY`), ou un LiteLLM gateway (`ANTHROPIC_BASE_URL` + `ANTHROPIC_CUSTOM_HEADERS`). Un `managed-settings.json` système peut imposer un `apiKeyHelper` via un chemin relatif à `$HOME` : dans la sandbox ce script n'existe pas, mais dès qu'au moins un credential env est fourni, Claude Code n'invoque plus le helper. Pour un accès par bearer court (gateway derrière un IAP), définissez `ANTHROPIC_AUTH_TOKEN_HELPER` : la commande est exécutée sur l'hôte (qui a gcloud et les droits) avant chaque run, et son stdout devient `ANTHROPIC_AUTH_TOKEN` dans la sandbox.
+
 ## Lancer
 
 ```bash
@@ -70,7 +74,7 @@ npm run typecheck
 
 ## Limites connues
 
-- **Authentification du modèle dans la sandbox : bloquant en local.** Seatbelt donne à l'agent un `HOME` privé. Le `apiKeyHelper` de Claude Code configuré sur le poste (script de jeton GCP IAP) y est introuvable, donc l'agent ne peut pas joindre la passerelle LiteLLM. Les options sont détaillées dans la discussion d'origine.
+- **Authentification du modèle dépend d'un credential env fourni.** Sans aucune variable d'accès dans `.env`, l'agent ne peut pas joindre un modèle ; prévoir au moins `ANTHROPIC_API_KEY`, ou une base URL + clé OpenRouter, ou un LiteLLM + helper bearer.
 - **Mode cloud non testé.** La passerelle LiteLLM interne n'est probablement pas joignable depuis E2B, le code du dépôt part chez un tiers, et la publication (push/PR) ne peut pas partir de l'hôte puisque le code vit dans la sandbox E2B : à réserver à des dépôts autorisés et en sandbox local.
 - **Un seul dispatcher par board.** Deux instances sur le même tableau se disputeraient les cartes.
 - **Identité unique.** Avec une clé Linear personnelle ou un token GitHub personnel, tout apparaît au nom de son propriétaire ; les commentaires sont préfixés par `[agent:<rôle>]` et l'assignee GitHub est le propriétaire du token.

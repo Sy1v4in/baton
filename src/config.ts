@@ -3,7 +3,11 @@ import type { DispatcherConfig, Rule } from "./rules.ts";
 
 const promptPath = (name: string) => fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
 
-/** Forwarded to the agent when set. Covers Anthropic API keys, Claude subscriptions and a LiteLLM gateway. */
+/**
+ * Model access is configured by whatever Claude Code env vars the operator sets and forwarded to the
+ * sandbox as-is: an Anthropic key, an OpenRouter base URL plus key, or a LiteLLM gateway with custom
+ * headers. Board and repository credentials are never in this set.
+ */
 const AGENT_ENV_KEYS = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
@@ -15,6 +19,13 @@ const AGENT_ENV_KEYS = [
   "CLAUDE_CODE_OAUTH_TOKEN",
 ];
 
+/**
+ * A host-side command whose stdout becomes the sandbox's `ANTHROPIC_AUTH_TOKEN`, refreshed at every
+ * run. For gateways that need a short-lived bearer token (e.g. behind an IAP) which cannot be stored
+ * in the repo or forwarded by the sandbox itself.
+ */
+const AUTH_TOKEN_HELPER_ENV = "ANTHROPIC_AUTH_TOKEN_HELPER";
+
 export type BoardConfig =
   | { kind: "linear"; linear: { apiKey: string; teamKey: string } }
   | { kind: "github"; github: { token: string; owner: string; repo: string; projectNumber: number; driverField: string } };
@@ -24,6 +35,8 @@ export type AppConfig = {
   repoPath: string;
   pollIntervalMs: number;
   agentEnv: Record<string, string>;
+  /** Optional host command whose stdout becomes the agent's `ANTHROPIC_AUTH_TOKEN`. */
+  authTokenHelper?: string;
   dispatcher: DispatcherConfig;
 };
 
@@ -88,6 +101,7 @@ function common(env: NodeJS.ProcessEnv, kind: "linear" | "github") {
     repoPath: env.REPO_PATH as string,
     pollIntervalMs: positiveNumber(env, "POLL_INTERVAL_SECONDS", 30) * 1000,
     agentEnv,
+    authTokenHelper: env[AUTH_TOKEN_HELPER_ENV] || undefined,
     dispatcher: {
       rules: defaultRules(kind, env.AGENT_MODEL ?? "sonnet"),
       label: env.AGENT_LABEL ?? (kind === "github" ? "ready-for-agent" : "agent"),

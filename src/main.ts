@@ -35,7 +35,12 @@ await assertWorktree(config.repoPath);
 const board = buildBoard(config);
 validateConfig(config.dispatcher, await board.states());
 
-const runner = new SandcastleRunner({ repoPath: config.repoPath, agentEnv: config.agentEnv, sandboxes: defaultSandboxes });
+const runner = new SandcastleRunner({
+  repoPath: config.repoPath,
+  agentEnv: config.agentEnv,
+  authTokenHelper: config.authTokenHelper,
+  sandboxes: defaultSandboxes,
+});
 const publisher =
   config.board.kind === "github"
     ? new GitHubPublisher({
