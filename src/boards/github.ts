@@ -113,6 +113,8 @@ export type GitHubBoardOptions = {
   projectNumber: number;
   /** Name of the project field holding the agent the card was handed to. */
   driverField?: string;
+  /** State a card must sit in (without assignee or Driver) to be dispatchable. Follows the rules' trigger. */
+  triggerState?: string;
   fetch?: typeof fetch;
 };
 
@@ -126,6 +128,7 @@ export class GitHubBoard implements Board {
   private readonly repo: string;
   private readonly projectNumber: number;
   private readonly driverField: string;
+  private readonly triggerState: string;
   private readonly fetch: typeof fetch;
   private projectInfoPromise?: Promise<ProjectInfo>;
   private readonly itemIdByIssueId = new Map<string, string>();
@@ -136,6 +139,7 @@ export class GitHubBoard implements Board {
     this.repo = options.repo;
     this.projectNumber = options.projectNumber;
     this.driverField = options.driverField ?? "Driver";
+    this.triggerState = options.triggerState ?? "Ready";
     this.fetch = options.fetch ?? globalThis.fetch;
   }
 
@@ -161,8 +165,8 @@ export class GitHubBoard implements Board {
         if (query.label !== undefined && !issue.labels.nodes.some((label) => label.name === query.label)) continue;
         const state = item.status?.name ?? "";
         if (!query.states.includes(state)) continue;
-        // A Ready card that is owned is deliberately left alone: only unowned cards are dispatched.
-        if (state === "Ready" && (issue.assignees.nodes.length > 0 || item.driver?.text)) continue;
+        // A card in the dispatch trigger state that is owned is deliberately left alone.
+        if (state === this.triggerState && (issue.assignees.nodes.length > 0 || item.driver?.text)) continue;
         this.itemIdByIssueId.set(issue.id, item.id);
         cards.push({
           id: issue.id,
