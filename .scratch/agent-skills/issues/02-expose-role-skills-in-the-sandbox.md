@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] A rule's skills come from its role's manifest; a missing manifest is a startup error
 - [ ] The runner stages exactly the manifest-listed skills into the sandbox, nothing more
