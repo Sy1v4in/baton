@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { claudeCode, Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import type { AgentJob, AgentOutcome, AgentRunner } from "./dispatcher.ts";
-import type { SandboxTarget } from "./rules.ts";
+import type { Rule, SandboxTarget } from "./rules.ts";
+import { defaultSkillsPath, loadManifest, stageSkills, type SandboxExtras } from "./skills.ts";
 
 const agentResultSchema = z.object({
   status: z.enum(["done", "blocked"]),
@@ -18,7 +19,7 @@ export type PreparedSandbox = {
   dispose?: () => Promise<void>;
 };
 
-export type SandboxFactories = Record<SandboxTarget, () => Promise<PreparedSandbox>>;
+export type SandboxFactories = Record<SandboxTarget, (extras: SandboxExtras) => Promise<PreparedSandbox>>;
 
 export type SandcastleRunnerOptions = {
   /** Host checkout the agents work on. Each card gets its own branch and worktree under `.sandcastle/`. */
@@ -26,6 +27,8 @@ export type SandcastleRunnerOptions = {
   /** Model credentials and gateway settings. Sandboxes hide `~/.claude`, so they must be passed explicitly. */
   agentEnv: Record<string, string>;
   sandboxes: SandboxFactories;
+  /** Root of the vendored skills pool and role manifests. Resolved relative to the package by default. */
+  skillsPath?: string;
 };
 
 /** Runs one card in a Sandcastle sandbox. The agent never sees board credentials: it only reports back. */
@@ -38,7 +41,8 @@ export class SandcastleRunner implements AgentRunner {
 
   async run({ card, rule, target }: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
     const branch = branchFor(card.key);
-    const sandbox = await this.options.sandboxes[target]();
+    const { extras, stagingDir } = await this.prepareSkills(rule);
+    const sandbox = await this.options.sandboxes[target](extras);
     try {
       const result = await run({
         name: card.key,
@@ -59,7 +63,24 @@ export class SandcastleRunner implements AgentRunner {
       return { ...result.output, branch, commits: result.commits.map((commit) => commit.sha) };
     } finally {
       await sandbox.dispose?.();
+      if (stagingDir) await rm(stagingDir, { recursive: true, force: true });
     }
+  }
+
+  /** Stages the rule's role manifest skills into a disposable home the sandbox mounts read-write. */
+  private async prepareSkills(rule: Rule): Promise<{ extras: SandboxExtras; stagingDir: string | null }> {
+    const skillsPath = this.options.skillsPath ?? defaultSkillsPath();
+    const names = await loadManifest(skillsPath, rule.role);
+    if (names.length === 0) return { extras: { mounts: [], env: {} }, stagingDir: null };
+    const stagingDir = await realpath(await mkdtemp(join(tmpdir(), "kanban-skills-")));
+    await stageSkills(join(skillsPath, "pool"), names, join(stagingDir, ".claude", "skills"));
+    return {
+      extras: {
+        mounts: [{ hostPath: stagingDir, sandboxPath: stagingDir }],
+        env: { CLAUDE_CONFIG_DIR: join(stagingDir, ".claude") },
+      },
+      stagingDir,
+    };
   }
 }
 
@@ -68,22 +89,23 @@ export function branchFor(cardKey: string): string {
 }
 
 export const defaultSandboxes: SandboxFactories = {
-  local: async () => {
+  local: async (extras: SandboxExtras) => {
     // Claude Code writes to /tmp/claude-<uid> unless told otherwise, and native sandboxes keep /tmp
     // read-only, so each run gets its own writable temp dir. Mounts must use the resolved host path.
     const tmp = await realpath(await mkdtemp(join(tmpdir(), "kanban-agent-")));
-    const mounts = [{ hostPath: tmp, sandboxPath: tmp }];
+    const mounts = [{ hostPath: tmp, sandboxPath: tmp }, ...extras.mounts];
     const provider =
       process.platform === "darwin"
         ? (await import("@ai-hero/sandcastle/sandboxes/seatbelt")).seatbelt({ mounts })
         : (await import("@ai-hero/sandcastle/sandboxes/bwrap")).bwrap({ mounts });
     return {
       provider,
-      agentEnv: { CLAUDE_CODE_TMPDIR: tmp },
+      agentEnv: { CLAUDE_CODE_TMPDIR: tmp, ...extras.env },
       dispose: () => rm(tmp, { recursive: true, force: true }),
     };
   },
   cloud: async () => {
+    // The cloud sandbox cannot mount host paths, so staged skills (extras) are ignored.
     const { e2b } = await import("@ai-hero/sandcastle/sandboxes/e2b");
     return { provider: e2b({ template: "claude" }) };
   },
