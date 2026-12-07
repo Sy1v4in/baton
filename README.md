@@ -59,7 +59,7 @@ npm start
 
 Les skills montés dans la sandbox sont **vendus dans ce repo**, pas copiés depuis le poste : une copie canonique par skill sous `skills/pool/<name>/`, et un manifest par rôle d'agent (`skills/<role>.json`) qui liste exactement les skills que la sandbox expose. Le rôle `builder` est actif ; `griller` et `reviewer` sont prêts (manifests et pool) mais sans règle de dispatch encore.
 
-Les skills proviennent de l'écosystème [ask-matt](https://github.com/mattpocock) de Matt Pocock, adaptés ici pour être **neutres tracker** : le claim, le push et l'ouverture de la PR restent à l'hôte (ADR 0001), et l'agent rend la branche finale à publier. Attribution : ce contenu est dérivé des skills ask-matt.
+Les skills proviennent de l'écosystème [ask-matt](https://github.com/mattpocock) de Matt Pocock, adaptés ici pour être **neutres tracker** (le claim, le push et l'ouverture de la PR restent à l'hôte — ADR 0001 —, l'agent rend la branche finale à publier) et **invocables par le modèle** (drapeau `disable-model-invocation` retiré : dans la sandbox, c'est le prompt délégué qui ordonne l'invocation). Attribution : ce contenu est dérivé des skills ask-matt.
 
 ## Développement
 
