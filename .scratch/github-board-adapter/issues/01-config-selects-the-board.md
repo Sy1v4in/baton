@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** in-progress
+**Status:** done
 
 - [ ] A `BOARD` setting selects the GitHub adapter's configuration when set to `github`, and the Linear adapter's when set to `linear` (or unset)
 - [ ] A GitHub configuration requires the GitHub variables and names every missing one together
