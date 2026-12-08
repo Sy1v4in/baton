@@ -1,10 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { DispatcherConfig, Rule } from "./rules.ts";
-import { HARNESSES } from "./harnesses.ts";
-import type { HarnessName } from "./harnesses/harness.ts";
-import { thinkingSchema } from "./harnesses/pi/index.ts";
-import { type LiteLLMConfig, litellmConfigFromEnv } from "./harnesses/pi/litellm.ts";
+import { HARNESS_MODULES } from "./harnesses/index.ts";
+import type { Harness, HarnessName } from "./harnesses/harness.ts";
 
 const promptPath = (name: string) => fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
 
@@ -39,10 +37,8 @@ export type AppConfig = {
   agentEnv: Record<string, string>;
   /** Optional host command whose stdout becomes the agent's `ANTHROPIC_AUTH_TOKEN`. */
   authTokenHelper?: string;
-  /** Reasoning level passed to harnesses that accept one (pi). */
-  thinking: z.infer<typeof thinkingSchema>;
-  /** litellm provider wiring, read from LITELLM_* (falling back on the gateway ANTHROPIC_*). */
-  litellm?: LiteLLMConfig;
+  /** The configured harness of every harness a rule runs on, each built from its own settings. */
+  harnesses: Partial<Record<HarnessName, Harness>>;
   dispatcher: DispatcherConfig;
 };
 
@@ -71,11 +67,11 @@ function defaultRules(kind: "linear" | "github", model: string, harness: Harness
  * belonging to a *wired but unselected* harness (and not shared with the selected one) fails startup.
  */
 function agentEnvFor(env: NodeJS.ProcessEnv, harness: HarnessName): Record<string, string> {
-  const selected = HARNESSES[harness];
+  const selected = HARNESS_MODULES[harness];
   const selectedKeys = new Set<string>(selected.envKeys);
-  const foreign = Object.entries(HARNESSES)
-    .filter(([name]) => name !== harness)
-    .flatMap(([, descriptor]) => descriptor.envKeys)
+  const foreign = Object.values(HARNESS_MODULES)
+    .filter((module) => module.name !== harness)
+    .flatMap((module) => module.envKeys)
     .filter((key) => !selectedKeys.has(key))
     .filter((key) => env[key] !== undefined);
   if (foreign.length > 0) {
@@ -98,7 +94,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   if (missing.length > 0) throw new Error(`Missing required environment variables: ${missing.join(", ")}`);
 
   const harness = parseChoice(harnessSchema, env.AGENT_HARNESS ?? "claude");
-  const thinking = parseChoice(thinkingSchema, env.AGENT_THINKING ?? "off");
   const agentEnv = agentEnvFor(env, harness);
 
   if (kind === "github") {
@@ -114,31 +109,37 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
           driverField: env.GITHUB_DRIVER_FIELD ?? "Driver",
         },
       },
-      ...common(env, "github", harness, thinking, agentEnv),
+      ...common(env, "github", harness, agentEnv),
     };
   }
-  return { board: linearBoard(env), ...common(env, "linear", harness, thinking, agentEnv) };
+  return { board: linearBoard(env), ...common(env, "linear", harness, agentEnv) };
 }
 
 function linearBoard(env: NodeJS.ProcessEnv): BoardConfig {
   return { kind: "linear", linear: { apiKey: env.LINEAR_API_KEY as string, teamKey: env.LINEAR_TEAM_KEY ?? "MEN" } };
 }
 
-function common(env: NodeJS.ProcessEnv, kind: "linear" | "github", harness: HarnessName, thinking: z.infer<typeof thinkingSchema>, agentEnv: Record<string, string>): Omit<AppConfig, "board"> {
+function common(env: NodeJS.ProcessEnv, kind: "linear" | "github", harness: HarnessName, agentEnv: Record<string, string>): Omit<AppConfig, "board"> {
+  const rules = defaultRules(kind, env.AGENT_MODEL ?? "sonnet", harness);
   return {
     repoPath: env.REPO_PATH as string,
     pollIntervalMs: parseChoice(pollIntervalSchema, env.POLL_INTERVAL_SECONDS ?? "30") * 1000,
     agentEnv,
     authTokenHelper: env.ANTHROPIC_AUTH_TOKEN_HELPER || undefined,
-    thinking,
-    litellm: litellmConfigFromEnv(env),
+    harnesses: harnessesFor(env, rules),
     dispatcher: {
-      rules: defaultRules(kind, env.AGENT_MODEL ?? "sonnet", harness),
+      rules,
       label: env.AGENT_LABEL ?? (kind === "github" ? "ready-for-agent" : "agent"),
       cloudLabel: env.CLOUD_LABEL ?? "agent:cloud",
       maxConcurrent: positiveInt(env, "MAX_CONCURRENT", 2),
     },
   };
+}
+
+/** Builds only the harnesses the rules run on: each parses its own settings, so an invalid one fails startup. */
+function harnessesFor(env: NodeJS.ProcessEnv, rules: Rule[]): Partial<Record<HarnessName, Harness>> {
+  const names = [...new Set(rules.map((rule) => rule.harness))];
+  return Object.fromEntries(names.map((name) => [name, HARNESS_MODULES[name].fromEnv(env)]));
 }
 
 function positiveInt(env: NodeJS.ProcessEnv, key: string, fallback?: number): number {

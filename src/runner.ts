@@ -5,15 +5,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
 import { z } from "zod";
-import { thinkingSchema } from "./harnesses/pi/index.ts";
-import { type LiteLLMConfig, litellmSeedFiles } from "./harnesses/pi/litellm.ts";
-import { writeFiles } from "./harnesses/staging.ts";
-import { defaultExtensionsPath, stageExtensions } from "./extensions.ts";
-import { HARNESSES, type HarnessDescriptor } from "./harnesses.ts";
 import type { AgentJob, AgentOutcome, AgentRunner } from "./dispatcher.ts";
+import type { Harness, HarnessName, SandboxExtras } from "./harnesses/harness.ts";
 import type { Rule, SandboxTarget } from "./rules.ts";
-import type { SandboxExtras } from "./harnesses/harness.ts";
-import { defaultSkillsPath, loadManifest, stageSkills } from "./skills.ts";
+import { defaultSkillsPath, loadManifest } from "./skills.ts";
 
 const agentResultSchema = z.object({
   status: z.enum(["done", "blocked"]),
@@ -42,7 +37,7 @@ export type SandboxFactories = Record<SandboxTarget, (extras: SandboxExtras) => 
 
 /**
  * The host runs the mode's credential helper (it needs the host's toolchain and tokens, which the
- * sandbox cannot see) and hands the sandbox the static result, so Claude Code never has to resolve
+ * sandbox cannot see) and hands the sandbox the static result, so the agent never has to resolve
  * a helper of its own.
  */
 const execFileAsync = promisify(execFile);
@@ -58,17 +53,15 @@ export type SandcastleRunnerOptions = {
   repoPath: string;
   /** Model credentials and gateway settings. Sandboxes hide `~/.claude`, so they must be passed explicitly. */
   agentEnv: Record<string, string>;
-  /** Optional host command whose stdout becomes the agent's `ANTHROPIC_AUTH_TOKEN`, refreshed per run. */
+  /** Optional host command whose stdout is the per-run bearer handed to the harness, refreshed per run. */
   authTokenHelper?: string;
-  /** Reasoning level for harnesses that accept one (pi); ignored by claude. */
-  thinking?: z.infer<typeof thinkingSchema>;
-  /** litellm provider wiring, materialised into the sandbox's config seeds for pi runs. */
-  litellm?: LiteLLMConfig;
+  /** The configured harnesses, keyed by the name a rule refers to. */
+  harnesses: Partial<Record<HarnessName, Harness>>;
   sandboxes: SandboxFactories;
   /** Root of the vendored skills pool and role manifests. Resolved relative to the package by default. */
   skillsPath?: string;
-  /** Root of the vendored extension packages. Resolved relative to the package by default. */
-  extensionsPath?: string;
+  /** Sandcastle's run, injectable so tests can observe what the runner hands it. */
+  runAgent?: typeof run;
 };
 
 /** Runs one card in a Sandcastle sandbox. The agent never sees board credentials: it only reports back. */
@@ -80,83 +73,47 @@ export class SandcastleRunner implements AgentRunner {
   }
 
   async run({ card, rule, target }: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
-    if (target === "cloud" && rule.harness !== "claude") {
-      throw new Error(`harness "${rule.harness}" is not supported in the cloud sandbox (only claude is)`);
+    const harness = this.options.harnesses[rule.harness];
+    if (!harness) throw new Error(`harness "${rule.harness}" is not configured`);
+    if (!harness.sandboxes.includes(target)) {
+      throw new Error(`harness "${rule.harness}" is not supported in the ${target} sandbox (it runs on: ${harness.sandboxes.join(", ")})`);
     }
     const branch = branchFor(card.key);
-    const harness = HARNESSES[rule.harness];
-    // Fetched first: the seed for pi's litellm provider needs the same fresh bearer the agent uses.
-    const token = this.options.authTokenHelper ? await bearerToken(this.options.authTokenHelper) : undefined;
-    const { extras, stagingDir } = await this.prepareSkills(rule, harness, token);
-    const sandbox = await this.options.sandboxes[target](extras);
-    const agentEnv = { ...this.options.agentEnv, ...sandbox.agentEnv };
-    if (token) agentEnv.ANTHROPIC_AUTH_TOKEN = token;
-    const options: Record<string, unknown> = { env: agentEnv, captureSessions: harness.captureSessions };
-    const configDir = agentEnv[harness.skills.configEnv];
-    if (configDir) {
-      // Staged skills redirect the harness's config home to a private staging dir, so its session
-      // transcripts land there too, not in the sandbox's default home. Point the capture at the
-      // redirected transcripts dir, or Sandcastle fails to find the session file (ENOENT).
-      options.sessionStorage = { [harness.sessionStorage.field]: harness.sessionStorage.dir(configDir) };
-    }
-    if (harness.thinking && this.options.thinking) options.thinking = this.options.thinking;
-    try {
-      const result = await run({
-        name: card.key,
-        agent: harness.provider(rule.model, options),
-        sandbox: sandbox.provider,
-        cwd: this.options.repoPath,
-        branchStrategy: { type: "branch", branch },
-        promptFile: promptFor(rule, card.labels),
-        // Prompt arguments are inert text in Sandcastle, so card content cannot inject shell commands.
-        promptArgs: {
-          CARD_KEY: card.key,
-          CARD_TITLE: card.title,
-          CARD_DESCRIPTION: card.description || "(no description)",
-        },
-        output: Output.object({ tag: "result", schema: agentResultSchema, maxRetries: 1 }),
-        signal,
-      });
-      // The agent may report the branch its work lives on (a spec's integration branch);
-      // otherwise the default agent/<card-key> is where the host publishes from.
-      const publishBranch = result.output.branch ?? branch;
-      return { ...result.output, branch: publishBranch, commits: result.commits.map((commit) => commit.sha) };
-    } finally {
-      await sandbox.dispose?.();
-      if (stagingDir) await rm(stagingDir, { recursive: true, force: true });
-    }
-  }
-
-  /** Stages the rule's role skills, the harness's extensions and its config seeds into a disposable
-   *  config home the sandbox mounts read-write. */
-  private async prepareSkills(
-    rule: Rule,
-    harness: HarnessDescriptor,
-    token: string | undefined,
-  ): Promise<{ extras: SandboxExtras; stagingDir: string | null }> {
     const skillsPath = this.options.skillsPath ?? defaultSkillsPath();
-    const names = await loadManifest(skillsPath, rule.role);
-    if (names.length === 0 && !harness.extensions && harness.seeds !== "litellm") {
-      return { extras: { mounts: [], env: {} }, stagingDir: null };
+    const skills = { pool: join(skillsPath, "pool"), names: await loadManifest(skillsPath, rule.role) };
+    const bearer = this.options.authTokenHelper ? await bearerToken(this.options.authTokenHelper) : undefined;
+    const prepared = await harness.prepare({ rule, skills, bearer });
+    try {
+      const sandbox = await this.options.sandboxes[target]({ mounts: prepared.mounts, env: prepared.env });
+      try {
+        const runAgent = this.options.runAgent ?? run;
+        const result = await runAgent({
+          name: card.key,
+          // The sandbox decides which of the harness's env it exports (cloud drops host paths).
+          agent: prepared.agent({ ...this.options.agentEnv, ...sandbox.agentEnv }),
+          sandbox: sandbox.provider,
+          cwd: this.options.repoPath,
+          branchStrategy: { type: "branch", branch },
+          promptFile: promptFor(rule, card.labels),
+          // Prompt arguments are inert text in Sandcastle, so card content cannot inject shell commands.
+          promptArgs: {
+            CARD_KEY: card.key,
+            CARD_TITLE: card.title,
+            CARD_DESCRIPTION: card.description || "(no description)",
+          },
+          output: Output.object({ tag: "result", schema: agentResultSchema, maxRetries: 1 }),
+          signal,
+        });
+        // The agent may report the branch its work lives on (a spec's integration branch);
+        // otherwise the default agent/<card-key> is where the host publishes from.
+        const publishBranch = result.output.branch ?? branch;
+        return { ...result.output, branch: publishBranch, commits: result.commits.map((commit) => commit.sha) };
+      } finally {
+        await sandbox.dispose?.();
+      }
+    } finally {
+      await prepared.dispose();
     }
-    const root = await realpath(await mkdtemp(join(tmpdir(), "kanban-skills-")));
-    const configDir = harness.skills.configDir(root);
-    await stageSkills(join(skillsPath, "pool"), names, harness.skills.skillsDir(configDir));
-    if (harness.extensions) {
-      const extensionsPath = this.options.extensionsPath ?? defaultExtensionsPath();
-      await stageExtensions(join(extensionsPath, "pool"), [...harness.extensions.entries], harness.extensions.dir(configDir));
-    }
-    if (harness.seeds === "litellm" && this.options.litellm) {
-      const litellm = this.options.litellm;
-      await writeFiles(configDir, litellmSeedFiles(litellm, rule.model, token));
-    }
-    return {
-      extras: {
-        mounts: [{ hostPath: root, sandboxPath: root }],
-        env: { [harness.skills.configEnv]: configDir },
-      },
-      stagingDir: root,
-    };
   }
 }
 
