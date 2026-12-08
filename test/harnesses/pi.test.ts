@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PiOptions } from "@ai-hero/sandcastle";
 import { afterEach, describe, expect, it } from "vitest";
+import { assertPiReaches, piAccess } from "../../src/harnesses/pi/access.ts";
 import { createPiHarness, piSettingsFromEnv, type PiSettings } from "../../src/harnesses/pi/index.ts";
 import { cleanScratch, fixturePool, recordingProvider, rule } from "./fixtures.ts";
 
@@ -172,5 +173,60 @@ describe("piSettingsFromEnv", () => {
 
     expect(settings.litellm?.headers).toEqual({ "x-litellm-api-key": "vkey-json" });
     expect(settings.litellm?.apiKey).toBe("vkey-json");
+  });
+});
+
+describe("piAccess", () => {
+  const litellmBase = { gateway: "litellm" as const, baseUrl: "https://litellm.example", virtualKey: "sk-litellm" };
+  const seededProvider = (files: Record<string, string>) =>
+    (JSON.parse(files["models.json"]!) as { providers: { litellm: Record<string, unknown> } }).providers.litellm;
+
+  it("reaches Anthropic through pi's own provider, pinned by the model prefix", () => {
+    expect(piAccess({ gateway: "anthropic", credential: { apiKey: "sk-ant" } }, "claude-sonnet-4-5")).toEqual({
+      env: { ANTHROPIC_API_KEY: "sk-ant" },
+      files: {},
+      model: "anthropic/claude-sonnet-4-5",
+    });
+  });
+
+  it("reaches OpenRouter through pi's own provider and keeps an already qualified model", () => {
+    expect(piAccess({ gateway: "openrouter", apiKey: "sk-or" }, "anthropic/claude-sonnet-4.5")).toEqual({
+      env: { OPENROUTER_API_KEY: "sk-or" },
+      files: {},
+      model: "openrouter/anthropic/claude-sonnet-4.5",
+    });
+    expect(piAccess({ gateway: "openrouter", apiKey: "sk-or" }, "openrouter/x").model).toBe("openrouter/x");
+  });
+
+  it("seeds the litellm extension behind an IAP: bearer as apiKey, virtual key as header, nothing in env", () => {
+    const reach = piAccess({ ...litellmBase, bearer: "iap" }, "deepseek.deepseek-v4-flash");
+
+    expect(reach.env).toEqual({});
+    expect(reach.model).toBe("deepseek.deepseek-v4-flash");
+    expect(seededProvider(reach.files)).toEqual({
+      baseUrl: "https://litellm.example",
+      api: "openai-completions",
+      apiKey: "iap",
+      headers: { "x-litellm-api-key": "Bearer sk-litellm" },
+      skills: { enabled: false },
+      mcp: { enabled: false },
+    });
+    expect(JSON.parse(reach.files["settings.json"]!)).toEqual({
+      defaultProvider: "litellm",
+      defaultModel: "deepseek.deepseek-v4-flash",
+    });
+  });
+
+  it("seeds the virtual key as apiKey without an IAP", () => {
+    const provider = seededProvider(piAccess(litellmBase, "m").files);
+
+    expect(provider.apiKey).toBe("sk-litellm");
+    expect(provider.headers).toBeUndefined();
+  });
+
+  it("refuses a Claude subscription token", () => {
+    const access = { gateway: "anthropic" as const, credential: { oauthToken: "oat" } };
+    expect(() => assertPiReaches(access)).toThrow("pi cannot use CLAUDE_CODE_OAUTH_TOKEN");
+    expect(() => assertPiReaches({ gateway: "openrouter", apiKey: "sk-or" })).not.toThrow();
   });
 });
