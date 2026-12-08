@@ -188,69 +188,15 @@ describe("loadConfig with a harness", () => {
     );
   });
 
-  it("defaults AGENT_THINKING to off and validates the value", () => {
-    expect(loadConfig(required).thinking).toBe("off");
-    expect(loadConfig({ ...required, AGENT_THINKING: "low" }).thinking).toBe("low");
-    expect(() => loadConfig({ ...required, AGENT_THINKING: "extreme" })).toThrow(
+  it("builds only the harnesses the rules run on", () => {
+    expect(Object.keys(loadConfig(required).harnesses)).toEqual(["claude"]);
+    expect(Object.keys(loadConfig({ ...required, AGENT_HARNESS: "pi" }).harnesses)).toEqual(["pi"]);
+  });
+
+  it("fails startup on an invalid pi setting only when pi runs", () => {
+    expect(() => loadConfig({ ...required, AGENT_HARNESS: "pi", AGENT_THINKING: "extreme" })).toThrow(
       "AGENT_THINKING must be one of off|minimal|low|medium|high|xhigh",
     );
-  });
-});
-
-describe("loadConfig with litellm config", () => {
-  it("reads LITELLM_* and falls back on the gateway ANTHROPIC_*", () => {
-    const config = loadConfig({ ...required, ANTHROPIC_BASE_URL: "https://litellm.example", LITELLM_API_KEY: "vkey" });
-
-    expect(config.litellm).toEqual({
-      baseUrl: "https://litellm.example",
-      apiKey: "vkey",
-      headers: { "x-litellm-api-key": "vkey" },
-    });
-  });
-
-  it("prefers LITELLM_BASE_URL and a JSON LITELLM_HEADERS over the defaults", () => {
-    const config = loadConfig({
-      ...required,
-      LITELLM_BASE_URL: "https://other.example",
-      LITELLM_HEADERS: '{"x-litellm-api-key":"other","x-extra":"1"}',
-    });
-
-    expect(config.litellm).toEqual({
-      baseUrl: "https://other.example",
-      apiKey: "other",
-      headers: { "x-litellm-api-key": "other", "x-extra": "1" },
-    });
-  });
-
-  it("stays undefined without a gateway base URL", () => {
-    expect(loadConfig(required).litellm).toBeUndefined();
-  });
-});
-
-describe("loadConfig litellm headers fallback", () => {
-  it("parses Claude-style custom headers with spaces in the value", () => {
-    const config = loadConfig({
-      ...required,
-      LITELLM_BASE_URL: "https://litellm.example",
-      ANTHROPIC_CUSTOM_HEADERS: "x-litellm-api-key: Bearer sk-litellm-abc",
-    });
-
-    expect(config.litellm).toEqual({
-      baseUrl: "https://litellm.example",
-      apiKey: "Bearer sk-litellm-abc",
-      headers: { "x-litellm-api-key": "Bearer sk-litellm-abc" },
-    });
-  });
-
-  it("lets a JSON LITELLM_HEADERS override the Claude-style fallback", () => {
-    const config = loadConfig({
-      ...required,
-      LITELLM_BASE_URL: "https://litellm.example",
-      ANTHROPIC_CUSTOM_HEADERS: "x-litellm-api-key: Bearer sk-litellm-abc",
-      LITELLM_HEADERS: '{"x-litellm-api-key":"vkey-json"}',
-    });
-
-    expect(config.litellm?.headers).toEqual({ "x-litellm-api-key": "vkey-json" });
-    expect(config.litellm?.apiKey).toBe("vkey-json");
+    expect(() => loadConfig({ ...required, AGENT_THINKING: "extreme" })).not.toThrow();
   });
 });
