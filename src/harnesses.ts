@@ -1,6 +1,7 @@
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { claudeCode, pi } from "@ai-hero/sandcastle";
 import type { HarnessName } from "./harnesses/harness.ts";
+import { CLAUDE_ENV_KEYS } from "./harnesses/claude/index.ts";
 
 export type HarnessStatus = "active" | "documented-limitation";
 
@@ -37,18 +38,6 @@ export type HarnessDescriptor = {
   seeds?: "litellm";
   status: HarnessStatus;
 };
-
-/** Model-access env the Claude Code CLI understands. */
-const CLAUDE_ENV_KEYS = [
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_BASE_URL",
-  "ANTHROPIC_CUSTOM_HEADERS",
-  "ANTHROPIC_DEFAULT_OPUS_MODEL",
-  "ANTHROPIC_DEFAULT_SONNET_MODEL",
-  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-  "CLAUDE_CODE_OAUTH_TOKEN",
-] as const;
 
 /**
  * pi reads provider credentials from env vars per provider: the anthropic-compatible set (without
