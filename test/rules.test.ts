@@ -12,6 +12,7 @@ function rule(overrides: Partial<Rule> = {}): Rule {
     failure: "Blocked",
     promptFile: "builder.md",
     model: "sonnet",
+  harness: "claude",
     ...overrides,
   };
 }

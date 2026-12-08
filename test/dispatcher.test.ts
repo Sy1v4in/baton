@@ -14,6 +14,7 @@ const builder: Rule = {
   failure: "Blocked",
   promptFile: "builder.md",
   model: "sonnet",
+  harness: "claude",
 };
 
 const reviewer: Rule = {
@@ -24,6 +25,7 @@ const reviewer: Rule = {
   failure: "Blocked",
   promptFile: "reviewer.md",
   model: "sonnet",
+  harness: "claude",
 };
 
 const silent = { info() {}, warn() {}, error() {} };
@@ -227,7 +229,7 @@ describe("Dispatcher", () => {
 
     await dispatcher.tick();
 
-    expect(board.claims).toEqual([{ cardId: "1", driver: "sonnet" }]);
+    expect(board.claims).toEqual([{ cardId: "1", driver: "sonnet@claude" }]);
   });
 
   it("sends cards carrying the cloud label to the cloud sandbox", async () => {

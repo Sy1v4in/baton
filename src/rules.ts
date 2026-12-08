@@ -1,3 +1,5 @@
+import type { Harness } from "./harnesses.ts";
+
 export type SandboxTarget = "local" | "cloud";
 
 /** When a card sits in `trigger`, run the `role` agent and move the card through the other states. */
@@ -12,6 +14,8 @@ export type Rule = {
   /** Cards whose labels match a key run that prompt instead; `promptFile` stays the fallback. */
   promptByLabel?: Record<string, string>;
   model: string;
+  /** The harness the rule runs on, resolved from AGENT_HARNESS at load time. */
+  harness: Harness;
 };
 
 export type DispatcherConfig = {

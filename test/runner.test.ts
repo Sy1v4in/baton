@@ -10,6 +10,7 @@ const rule: Rule = {
   failure: "Blocked",
   promptFile: "builder.md",
   model: "sonnet",
+  harness: "claude",
   promptByLabel: { spec: "spec.md", task: "task.md" },
 };
 
