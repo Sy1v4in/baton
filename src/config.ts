@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { DispatcherConfig, Rule } from "./rules.ts";
 import { HARNESSES } from "./harnesses.ts";
 import type { HarnessName } from "./harnesses/harness.ts";
+import { thinkingSchema } from "./harnesses/pi/index.ts";
+import { type LiteLLMConfig, litellmConfigFromEnv } from "./harnesses/pi/litellm.ts";
 
 const promptPath = (name: string) => fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
 
@@ -13,9 +15,6 @@ const promptPath = (name: string) => fileURLToPath(new URL(`../prompts/${name}.m
  */
 export const harnessSchema = z.enum(["claude", "pi"], {
   error: (issue) => ({ message: `AGENT_HARNESS must be one of "claude", "pi", got "${String(issue.input)}"` }),
-});
-export const thinkingSchema = z.enum(["off", "minimal", "low", "medium", "high", "xhigh"], {
-  error: (issue) => ({ message: `AGENT_THINKING must be one of off|minimal|low|medium|high|xhigh, got "${String(issue.input)}"` }),
 });
 
 /** zod's ZodError message is a JSON dump of its issues; surface the first issue's message instead. */
@@ -31,15 +30,6 @@ export const pollIntervalSchema = z.coerce
 export type BoardConfig =
   | { kind: "linear"; linear: { apiKey: string; teamKey: string } }
   | { kind: "github"; github: { token: string; owner: string; repo: string; projectNumber: number; driverField: string } };
-
-/** The litellm provider wiring for harnesses with a litellm seed (pi). Host-side only: it is
- *  materialised into the sandbox's models.json at staging time, never forwarded as env. */
-export type LiteLLMConfig = {
-  baseUrl: string;
-  /** The virtual key sent as the x-litellm-api-key header. */
-  apiKey?: string;
-  headers?: Record<string, string>;
-};
 
 export type AppConfig = {
   board: BoardConfig;
@@ -130,41 +120,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   return { board: linearBoard(env), ...common(env, "linear", harness, thinking, agentEnv) };
 }
 
-function litellmConfig(env: NodeJS.ProcessEnv): LiteLLMConfig | undefined {
-  const baseUrl = env.LITELLM_BASE_URL ?? env.ANTHROPIC_BASE_URL;
-  if (!baseUrl) return undefined;
-  // The gateway header chain: explicit JSON, else the Claude-style header (x-litellm-api-key: Bearer …),
-  // else a bare virtual key. The sandbox seeds reuse whatever the claude path forwards today.
-  const headers =
-    (env.LITELLM_HEADERS ? parseJsonHeaders(env.LITELLM_HEADERS) : undefined) ??
-    (env.ANTHROPIC_CUSTOM_HEADERS ? parseCustomHeaders(env.ANTHROPIC_CUSTOM_HEADERS) : undefined) ??
-    (env.LITELLM_API_KEY ? { "x-litellm-api-key": env.LITELLM_API_KEY } : undefined);
-  const apiKey = env.LITELLM_API_KEY ?? Object.values(headers ?? {})[0];
-  return { baseUrl, apiKey, headers };
-}
-
-function parseJsonHeaders(raw: string): Record<string, string> | undefined {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (parsed && typeof parsed === "object") return parsed as Record<string, string>;
-  } catch {
-    return undefined;
-  }
-  return undefined;
-}
-
-/** Claude Code's custom headers: space-separated `Name: value` pairs, values may contain spaces. */
-function parseCustomHeaders(raw: string): Record<string, string> | undefined {
-  const headers: Record<string, string> = {};
-  const pair = /([A-Za-z0-9-]+)\s*:\s*([^:]*?)(?=\s+[A-Za-z0-9-]+\s*:|$)/g;
-  let match: RegExpExecArray | null;
-  while ((match = pair.exec(raw)) !== null) {
-    const value = match[2]!.trim();
-    if (value) headers[match[1]!] = value;
-  }
-  return Object.keys(headers).length > 0 ? headers : undefined;
-}
-
 function linearBoard(env: NodeJS.ProcessEnv): BoardConfig {
   return { kind: "linear", linear: { apiKey: env.LINEAR_API_KEY as string, teamKey: env.LINEAR_TEAM_KEY ?? "MEN" } };
 }
@@ -176,7 +131,7 @@ function common(env: NodeJS.ProcessEnv, kind: "linear" | "github", harness: Harn
     agentEnv,
     authTokenHelper: env.ANTHROPIC_AUTH_TOKEN_HELPER || undefined,
     thinking,
-    litellm: litellmConfig(env),
+    litellm: litellmConfigFromEnv(env),
     dispatcher: {
       rules: defaultRules(kind, env.AGENT_MODEL ?? "sonnet", harness),
       label: env.AGENT_LABEL ?? (kind === "github" ? "ready-for-agent" : "agent"),
