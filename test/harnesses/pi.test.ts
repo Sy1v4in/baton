@@ -114,7 +114,7 @@ describe("piAccess", () => {
     expect(piAccess({ gateway: "openrouter", apiKey: "sk-or" }, "openrouter/x").model).toBe("openrouter/x");
   });
 
-  it("seeds the litellm extension behind an IAP: bearer as apiKey, virtual key as header, nothing in env", () => {
+  it("seeds the litellm extension behind an IAP: bearer as apiKey and Authorization, virtual key as header, nothing in env", () => {
     const reach = piAccess({ ...litellmBase, bearer: "iap" }, "deepseek.deepseek-v4-flash");
 
     expect(reach.env).toEqual({});
@@ -123,7 +123,8 @@ describe("piAccess", () => {
       baseUrl: "https://litellm.example",
       api: "openai-completions",
       apiKey: "iap",
-      headers: { "x-litellm-api-key": "Bearer sk-litellm" },
+      // pi sends apiKey as x-api-key on Claude routes (native Messages); the IAP reads only Authorization.
+      headers: { "x-litellm-api-key": "Bearer sk-litellm", Authorization: "Bearer iap" },
       skills: { enabled: false },
       mcp: { enabled: false },
     });

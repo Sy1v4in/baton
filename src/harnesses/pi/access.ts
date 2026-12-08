@@ -44,7 +44,12 @@ function qualified(provider: string, model: string): string {
  * models.json registers it; settings.json pins it so pi never auto-picks a mis-routed model.
  */
 function litellmSeedFiles(access: Extract<ResolvedAccess, { gateway: "litellm" }>, model: string): Record<string, string> {
-  const { authorization, headers } = litellmAuth(access);
+  const auth = litellmAuth(access);
+  const { authorization } = auth;
+  // pi sends apiKey as `Authorization: Bearer` on Chat Completions but as `x-api-key` on native Anthropic
+  // Messages, which the extension picks for Claude routes. An IAP only reads `Authorization`, so its bearer
+  // also rides in the headers, which pi merges into every request whatever the transport.
+  const headers = access.bearer ? { ...auth.headers, Authorization: `Bearer ${access.bearer}` } : auth.headers;
   const provider: Record<string, unknown> = {
     baseUrl: access.baseUrl,
     api: "openai-completions",
