@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { DispatcherConfig, Rule } from "./rules.ts";
-import { HARNESSES, type Harness } from "./harnesses.ts";
+import { HARNESSES, type HarnessName } from "./harnesses.ts";
 
 const promptPath = (name: string) => fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
 
@@ -56,7 +56,7 @@ export type AppConfig = {
 };
 
 /** State names match the board's Status options: MEN case on Linear, the real (lower-cased) options on GitHub. */
-function defaultRules(kind: "linear" | "github", model: string, harness: Harness): Rule[] {
+function defaultRules(kind: "linear" | "github", model: string, harness: HarnessName): Rule[] {
   const names = kind === "linear" ? { claim: "In Progress", success: "In Review" } : { claim: "In progress", success: "In review" };
   const builder: Rule = {
     role: "builder",
@@ -79,7 +79,7 @@ function defaultRules(kind: "linear" | "github", model: string, harness: Harness
  * The model-access env for the selected harness, plus a guard against foreign credentials: an env var
  * belonging to a *wired but unselected* harness (and not shared with the selected one) fails startup.
  */
-function agentEnvFor(env: NodeJS.ProcessEnv, harness: Harness): Record<string, string> {
+function agentEnvFor(env: NodeJS.ProcessEnv, harness: HarnessName): Record<string, string> {
   const selected = HARNESSES[harness];
   const selectedKeys = new Set<string>(selected.envKeys);
   const foreign = Object.entries(HARNESSES)
@@ -168,7 +168,7 @@ function linearBoard(env: NodeJS.ProcessEnv): BoardConfig {
   return { kind: "linear", linear: { apiKey: env.LINEAR_API_KEY as string, teamKey: env.LINEAR_TEAM_KEY ?? "MEN" } };
 }
 
-function common(env: NodeJS.ProcessEnv, kind: "linear" | "github", harness: Harness, thinking: z.infer<typeof thinkingSchema>, agentEnv: Record<string, string>): Omit<AppConfig, "board"> {
+function common(env: NodeJS.ProcessEnv, kind: "linear" | "github", harness: HarnessName, thinking: z.infer<typeof thinkingSchema>, agentEnv: Record<string, string>): Omit<AppConfig, "board"> {
   return {
     repoPath: env.REPO_PATH as string,
     pollIntervalMs: parseChoice(pollIntervalSchema, env.POLL_INTERVAL_SECONDS ?? "30") * 1000,

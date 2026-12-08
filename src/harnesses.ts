@@ -2,7 +2,7 @@ import type { AgentProvider } from "@ai-hero/sandcastle";
 import { claudeCode, pi } from "@ai-hero/sandcastle";
 
 /** The agent harnesses a rule can run on. Wired ones are enforceable; the rest are documented limits. */
-export type Harness = "claude" | "pi";
+export type HarnessName = "claude" | "pi";
 
 export type HarnessStatus = "active" | "documented-limitation";
 
@@ -27,8 +27,6 @@ export type HarnessDescriptor = {
   };
   /** Capture must stay on for every harness: Sandcastle resumes the session on output retries. */
   captureSessions: boolean;
-  /** Only claude parses usage back from the captured transcript; others leave usage to the stream. */
-  parseUsage: boolean;
   /** Whether the provider accepts a `thinking` reasoning level. */
   thinking: boolean;
   /** Vendored extension packages staged into the harness's extension home (pi auto-loads
@@ -69,7 +67,7 @@ const PI_ENV_KEYS = [
 
 /** The seam, checked against the descriptor: cross-harness leakage (wrong envKeys, wrong session
  *  field) is a type error, and every consumer sees the same HarnessDescriptor shape. */
-export const HARNESSES: Record<Harness, HarnessDescriptor> = {
+export const HARNESSES: Record<HarnessName, HarnessDescriptor> = {
   claude: {
     provider: claudeCode,
     envKeys: CLAUDE_ENV_KEYS,
@@ -80,7 +78,6 @@ export const HARNESSES: Record<Harness, HarnessDescriptor> = {
     },
     sessionStorage: { field: "sandboxProjectsDir", dir: (configDir) => `${configDir}/projects` },
     captureSessions: true,
-    parseUsage: true,
     thinking: false,
     status: "active",
   },
@@ -95,7 +92,6 @@ export const HARNESSES: Record<Harness, HarnessDescriptor> = {
     // pi writes sessions under <agentDir>/sessions; the sandcastle override mirrors that.
     sessionStorage: { field: "sandboxSessionsDir", dir: (configDir) => `${configDir}/sessions` },
     captureSessions: true,
-    parseUsage: false,
     thinking: true,
     extensions: {
       dir: (configDir) => `${configDir}/extensions`,
@@ -104,4 +100,4 @@ export const HARNESSES: Record<Harness, HarnessDescriptor> = {
     seeds: "litellm",
     status: "active",
   },
-} satisfies Record<Harness, HarnessDescriptor>;
+} satisfies Record<HarnessName, HarnessDescriptor>;

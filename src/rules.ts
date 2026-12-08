@@ -1,4 +1,4 @@
-import type { Harness } from "./harnesses.ts";
+import type { HarnessName } from "./harnesses.ts";
 
 export type SandboxTarget = "local" | "cloud";
 
@@ -15,7 +15,7 @@ export type Rule = {
   promptByLabel?: Record<string, string>;
   model: string;
   /** The harness the rule runs on, resolved from AGENT_HARNESS at load time. */
-  harness: Harness;
+  harness: HarnessName;
 };
 
 export type DispatcherConfig = {
