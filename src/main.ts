@@ -40,6 +40,7 @@ const runner = new SandcastleRunner({
   agentEnv: config.agentEnv,
   authTokenHelper: config.authTokenHelper,
   thinking: config.thinking,
+  litellm: config.litellm,
   sandboxes: defaultSandboxes,
 });
 const publisher =

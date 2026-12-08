@@ -1,0 +1,82 @@
+{
+  "name": "pi-provider-litellm",
+  "version": "4.10.0",
+  "description": "LiteLLM proxy provider extension for Pi",
+  "type": "module",
+  "license": "MIT",
+  "author": "Dávid Balatoni <balcsida@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/balcsida/pi-provider-litellm.git"
+  },
+  "homepage": "https://github.com/balcsida/pi-provider-litellm",
+  "bugs": "https://github.com/balcsida/pi-provider-litellm/issues",
+  "keywords": [
+    "pi-mono",
+    "pi-package",
+    "litellm",
+    "llm",
+    "extension",
+    "provider",
+    "proxy"
+  ],
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "image": "https://raw.githubusercontent.com/balcsida/pi-provider-litellm/refs/heads/main/assets/pi_litellm_gallery.svg"
+  },
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "tsgo -p tsconfig.build.json",
+    "dev": "tsgo -p tsconfig.build.json --watch --preserveWatchOutput",
+    "typecheck": "tsgo --noEmit",
+    "lint": "biome check --error-on-warnings .",
+    "format": "biome check --write .",
+    "test": "vitest --run --dir tests",
+    "probe:proxy": "tsx scripts/probe-proxy.ts",
+    "supply-chain:guard": "tsx scripts/supply-chain-guard.ts",
+    "check": "npm run lint && npm run typecheck && npm test && npm run supply-chain:guard",
+    "prepublishOnly": "npm run check && npm run clean && npm run build && npm run supply-chain:guard"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": ">=0.99.2",
+    "@earendil-works/pi-coding-agent": ">=0.99.2"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-ai": {
+      "optional": true
+    },
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    }
+  },
+  "overrides": {
+    "basic-ftp": "6.0.1",
+    "cross-spawn": "7.1.2",
+    "minimatch": "11.0.10",
+    "nanoid": "3.3.18",
+    "protobufjs": "8.7.1",
+    "undici": "8.12.3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.4.15",
+    "@earendil-works/pi-ai": "^1.0.3",
+    "@earendil-works/pi-coding-agent": "^1.0.3",
+    "@kitlangton/terminal-control": "1.2.1",
+    "@types/node": "^26.0.0",
+    "@typescript/native-preview": "7.0.0-dev.20260707.2",
+    "es-module-lexer": "^3.0.2",
+    "tsx": "^4.21.0",
+    "typebox": "1.4.7",
+    "vitest": "^5.0.0"
+  }
+}

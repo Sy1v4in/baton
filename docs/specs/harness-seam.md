@@ -74,6 +74,37 @@ The model-access env is **per harness**: `config.agentEnv` is built from the *se
 
 The pool content stays **shared** — `SKILL.md` prose and `name`/`description` front-matter are portable across claude / pi (codex needs a front-matter normalization pass, see Out of Scope). What changes per harness is the *target directory* and the *invocation contract*, not the files. The runner stages `skills/pool/<name>` into the descriptor's `skills.dir` inside a disposable config dir and sets `skills.configEnv` to point the harness at it; the same config dir is where the harness writes its transcripts, so the descriptor's `sessionStorage.dir`/`field` keep capture working (the exact generalisation of the Claude ENOENT fix).
 
+### Extensions and config seeds per harness
+
+Some harnesses need more than env and skills: pi has no built-in LiteLLM gateway support (its provider
+only reads env keys pi knows, never Claude's `ANTHROPIC_CUSTOM_HEADERS`) and no built-in subagents —
+both shipped as **pi extensions**. Extensions are auto-discovered from `<agentDir>/extensions/` (files
+or package roots with a `pi.extensions` manifest), which is exactly the config dir the seam already
+stages. The descriptor therefore gains:
+
+```ts
+extensions?: {
+  dir: (configDir: string) => string;   // pi → <configDir>/extensions
+  entries: readonly string[];           // names under extensions/pool/
+};
+seeds?: "litellm";                       // which config seeds the harness needs
+```
+
+- **Vendored pool, like skills.** `extensions/pool/<name>/` holds whole npm package roots
+  (`pi-provider-litellm` and `@tintinweb/pi-subagents`, node_modules included), so the seatbelt
+  sandbox — disposable per card — needs no runtime `pi install` and no npm registry access. The
+  docker reference (`~/Workspaces/pi-litellm-sandbox/spec.yaml`) installs the same packages at
+  sandbox create time; vendoring is the disposable-sandbox equivalent.
+- **Config seeds materialise credentials for packages that read the config dir, not env.**
+  `pi-provider-litellm` reads `models.json`/`settings.json`, so the runner writes them into the staged
+  config dir from host-side config: `baseUrl` (defaults to the gateway `ANTHROPIC_BASE_URL`), the
+  `x-litellm-api-key` header (from `LITELLM_*` or the Claude-style `ANTHROPIC_CUSTOM_HEADERS`), and
+  the per-run IAP bearer as `apiKey` (the same fresh token the runner already fetches for
+  `ANTHROPIC_AUTH_TOKEN`; the sandbox has no gcloud). This mirrors the validated docker setup's
+  `models.json` block.
+- **Host-side keys, never forwarded as env.** `LITELLM_*` configure the seeds on the host and are
+  not part of `envKeys`; the sandbox only ever sees the materialised files.
+
 ### Visibility of the harness
 
 The harness joins the model in every place the agent's identity is shown, so a card's history explains *how* it was run:
@@ -117,7 +148,7 @@ The harness joins the model in every place the agent's identity is shown, so a c
 - Rewriting each skill's procedural prose for full harness neutrality (some skills reference Claude tooling today).
 - Switching the Linear workflow (its prompt stays untouched).
 - Changing how board or repository credentials are stored.
-- Provider families beyond anthropic-compatible for pi (`OPENAI_*` etc.) — the seam admits them, pi ships with the anthropic-compatible set only.
+- Provider families beyond the ones pi ships: `OPENROUTER_API_KEY` is wired (the env-only credential available here); `OPENAI_*` and other providers are deferred — the seam admits them, pi's `envKeys` just does not list them yet.
 
 ## Further Notes
 
