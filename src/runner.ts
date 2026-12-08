@@ -1,6 +1,6 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { claudeCode, Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
@@ -76,10 +76,20 @@ export class SandcastleRunner implements AgentRunner {
       const token = await bearerToken(this.options.authTokenHelper);
       if (token) agentEnv.ANTHROPIC_AUTH_TOKEN = token;
     }
+    const claudeOptions = (() => {
+      const base = { env: agentEnv };
+      // Staged skills redirect CLAUDE_CONFIG_DIR to a private staging dir, so Claude's
+      // session transcripts land under <configDir>/projects, not $HOME/.claude/projects.
+      // Point the capture there, or Sandcastle fails to find the session file (ENOENT).
+      const configDir = agentEnv.CLAUDE_CONFIG_DIR;
+      return configDir
+        ? { ...base, sessionStorage: { sandboxProjectsDir: posix.join(configDir, "projects") } }
+        : base;
+    })();
     try {
       const result = await run({
         name: card.key,
-        agent: claudeCode(rule.model, { env: agentEnv }),
+        agent: claudeCode(rule.model, claudeOptions),
         sandbox: sandbox.provider,
         cwd: this.options.repoPath,
         branchStrategy: { type: "branch", branch },
