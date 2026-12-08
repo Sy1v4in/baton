@@ -8,6 +8,6 @@ The LiteLLM IAP rule lives with the gateway, not the harness: behind an IAP the 
 
 Rejected: putting the translation on the gateway side. `ANTHROPIC_*` and `models.json` are harness knowledge; a gateway is a URL and credentials.
 
-Trade-off accepted: a breaking `.env` change. This project's obsolete variables (`ANTHROPIC_AUTH_TOKEN_HELPER`, `LITELLM_HEADERS`) fail startup with their replacement named; `LITELLM_HEADERS` (arbitrary headers) is dropped until a need appears.
+Trade-off accepted: a breaking `.env` change. `ANTHROPIC_AUTH_TOKEN_HELPER`, which only this project read, fails startup with its replacement named. Arbitrary headers (`LITELLM_HEADERS`) are dropped until a need appears, but the variable is not blocked: pi-provider-litellm reads the same name, so the host shell may export it for the operator's own pi. The same holds for the generic `ANTHROPIC_*`.
 
 This refines ADR 0003, which had pi parse `LITELLM_*` itself.

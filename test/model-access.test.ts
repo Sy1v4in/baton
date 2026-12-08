@@ -62,7 +62,12 @@ describe("modelAccessFromEnv", () => {
     expect(() => modelAccessFromEnv({ MODEL_GATEWAY: "litellm", ANTHROPIC_AUTH_TOKEN_HELPER: "gcloud" })).toThrow(
       "ANTHROPIC_AUTH_TOKEN_HELPER is no longer read, use LITELLM_BEARER_HELPER",
     );
-    expect(() => modelAccessFromEnv({ LITELLM_HEADERS: "{}" })).toThrow("LITELLM_HEADERS is no longer read");
+  });
+
+  it("ignores LITELLM_HEADERS: the host shell may export it for its own pi", () => {
+    expect(
+      modelAccessFromEnv({ MODEL_GATEWAY: "litellm", LITELLM_BASE_URL: "https://litellm.example", LITELLM_API_KEY: "sk-1", LITELLM_HEADERS: "{}" }),
+    ).toEqual({ gateway: "litellm", baseUrl: "https://litellm.example", virtualKey: "sk-1" });
   });
 
   it("ignores the host's own Claude Code variables: nothing forwards them anymore", () => {

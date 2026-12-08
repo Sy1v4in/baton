@@ -28,10 +28,13 @@ const gatewaySchema = z.enum(["anthropic", "openrouter", "litellm"], {
   }),
 });
 
-/** This project's own variables that an older .env may still set; each now has a replacement. */
+/**
+ * Variables only this project ever read, which an older .env may still set; each now has a replacement.
+ * Names other tools also read (LITELLM_HEADERS for pi-provider-litellm, ANTHROPIC_* for Claude Code) stay
+ * out: the host shell may export them for its own agents, and nothing forwards them anymore.
+ */
 const REPLACED: Record<string, string> = {
   ANTHROPIC_AUTH_TOKEN_HELPER: "LITELLM_BEARER_HELPER (with MODEL_GATEWAY=litellm)",
-  LITELLM_HEADERS: "LITELLM_API_KEY (custom headers are no longer supported)",
 };
 
 export function modelAccessFromEnv(env: NodeJS.ProcessEnv): ModelAccess {
