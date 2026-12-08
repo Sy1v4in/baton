@@ -1,8 +1,6 @@
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { claudeCode, pi } from "@ai-hero/sandcastle";
-
-/** The agent harnesses a rule can run on. Wired ones are enforceable; the rest are documented limits. */
-export type HarnessName = "claude" | "pi";
+import type { HarnessName } from "./harnesses/harness.ts";
 
 export type HarnessStatus = "active" | "documented-limitation";
 
