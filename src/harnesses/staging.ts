@@ -12,6 +12,18 @@ export async function createConfigHome(): Promise<ConfigHome> {
   return { root, dispose: () => rm(root, { recursive: true, force: true }) };
 }
 
+/** Creates a config home and fills it, removing it again if filling fails so no staging leaks. */
+export async function stageConfigHome(fill: (root: string) => Promise<void>): Promise<ConfigHome> {
+  const home = await createConfigHome();
+  try {
+    await fill(home.root);
+  } catch (error) {
+    await home.dispose();
+    throw error;
+  }
+  return home;
+}
+
 /** Copies exactly the listed pool entries (whole directories, node_modules included) into a target dir. */
 export async function copyPoolEntries(
   poolPath: string,
