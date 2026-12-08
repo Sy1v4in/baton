@@ -37,8 +37,6 @@ validateConfig(config.dispatcher, await board.states());
 
 const runner = new SandcastleRunner({
   repoPath: config.repoPath,
-  agentEnv: config.agentEnv,
-  authTokenHelper: config.authTokenHelper,
   harnesses: config.harnesses,
   sandboxes: defaultSandboxes,
 });
@@ -61,9 +59,6 @@ const watched = config.dispatcher.rules.map((rule) => `"${rule.trigger}" -> ${ru
 console.info(
   `Watching ${describeBoard(config)} (label "${config.dispatcher.label}") every ${config.pollIntervalMs / 1000}s: ${watched}`,
 );
-if (Object.keys(config.agentEnv).length === 0) {
-  console.warn("No model credentials found in the environment: agents will not be able to reach a model.");
-}
 
 /** The dispatcher checks out agent branches into the repo, so a warm-up must start from a real worktree. */
 async function assertWorktree(repoPath: string): Promise<void> {
