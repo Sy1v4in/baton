@@ -44,13 +44,27 @@ function outcome(status: AgentOutcome["status"], summary = "Did the work."): Age
 
 /** An agent runner whose runs stay pending until the test finishes or fails them. */
 class ControlledRunner implements AgentRunner {
-  readonly runs: { job: AgentJob; signal: AbortSignal; finish(o: AgentOutcome): void; crash(e: Error): void }[] = [];
+  readonly runs: {
+    job: AgentJob;
+    signal: AbortSignal;
+    /** How many base refreshes had happened when this run started. */
+    refreshesBefore: number;
+    finish(o: AgentOutcome): void;
+    crash(e: Error): void;
+  }[] = [];
+  refreshes = 0;
+  refreshFailure?: Error;
 
   run(job: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
     return new Promise((resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      this.runs.push({ job, signal, finish: resolve, crash: reject });
+      this.runs.push({ job, signal, refreshesBefore: this.refreshes, finish: resolve, crash: reject });
     });
+  }
+
+  async refreshBase(): Promise<void> {
+    if (this.refreshFailure) throw this.refreshFailure;
+    this.refreshes++;
   }
 
   runFor(cardId: string) {
@@ -89,6 +103,43 @@ function setup(cards: Card[], dispatcherConfig = config(), publisher?: Publisher
 }
 
 describe("Dispatcher", () => {
+  it("refreshes the base once per tick, before the first agent of that tick starts", async () => {
+    const { runner, dispatcher } = setup([card("1"), card("2")]);
+
+    await dispatcher.tick();
+
+    expect(runner.refreshes).toBe(1);
+    expect(runner.runs.map((run) => run.refreshesBefore)).toEqual([1, 1]);
+  });
+
+  it("leaves the base alone on a tick that starts no agent", async () => {
+    const { runner, dispatcher } = setup([card("1", { state: "Backlog" })]);
+
+    await dispatcher.tick();
+
+    expect(runner.refreshes).toBe(0);
+  });
+
+  it("starts no agent on a stale base: cards stay ready and the next tick tries again", async () => {
+    const errors: string[] = [];
+    const board = new InMemoryBoard(STATES, [card("1")]);
+    const runner = new ControlledRunner();
+    runner.refreshFailure = new Error("could not fetch the base branch origin/main: offline");
+    const dispatcher = new Dispatcher(board, runner, config(), undefined, { ...silent, error: (message: string) => errors.push(message) });
+
+    await dispatcher.tick();
+
+    expect(board.card("1").state).toBe("Ready");
+    expect(runner.runs).toHaveLength(0);
+    expect(errors).toEqual(["MEN-1: could not fetch the base branch origin/main: offline"]);
+
+    runner.refreshFailure = undefined;
+    await dispatcher.tick();
+
+    expect(board.card("1").state).toBe("In Progress");
+    expect(runner.runFor("1").refreshesBefore).toBe(1);
+  });
+
   it("claims a labelled card in a trigger state and starts the rule's agent", async () => {
     const { board, runner, dispatcher } = setup([card("1")]);
 

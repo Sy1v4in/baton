@@ -13,6 +13,8 @@ export type AgentOutcome = {
 /** Runs one agent to completion. Must reject when `signal` aborts. */
 export interface AgentRunner {
   run(job: AgentJob, signal: AbortSignal): Promise<AgentOutcome>;
+  /** Brings the code new runs fork from up to date. Called at most once per tick, before its first run starts. */
+  refreshBase(): Promise<void>;
 }
 
 /** Publishes finished agent work (push the branch, open a pull request). Returns null on boards that publish nothing. */
@@ -67,6 +69,8 @@ export class Dispatcher {
     const cards = await this.board.listCards({ states: this.watchedStates, label: this.config.label });
     this.cancelMovedCards(new Map(cards.map((card) => [card.id, card])));
 
+    // Shared by every start of this tick, and only made when one happens: an idle tick never reaches the remote.
+    let baseRefreshed: Promise<void> | undefined;
     for (const card of cards) {
       if (this.running.has(card.id)) continue;
       try {
@@ -77,6 +81,8 @@ export class Dispatcher {
         }
         const rule = this.ruleByTrigger.get(card.state);
         if (rule && this.running.size < this.config.maxConcurrent) {
+          // A failed refresh leaves the card in its trigger state: no agent ever starts on stale code.
+          await (baseRefreshed ??= this.runner.refreshBase());
           await this.start(card, rule);
         }
       } catch (error) {
