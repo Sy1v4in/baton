@@ -1,4 +1,5 @@
 import type { AgentProvider } from "@ai-hero/sandcastle";
+import type { ModelAccess } from "../model-access.ts";
 import type { Rule, SandboxTarget } from "../rules.ts";
 
 /** The agent harnesses a rule can run on. */
@@ -8,13 +9,11 @@ export type SandboxMount = { hostPath: string; sandboxPath: string };
 /** What a prepared run asks of the sandbox: host paths to mount and env for the agent. */
 export type SandboxExtras = { mounts: SandboxMount[]; env: Record<string, string> };
 
-/** One card's job, as the harness sees it: the rule, the role's skills, and the per-run host bearer. */
+/** One card's job, as the harness sees it: the rule and the role's skills. */
 export type HarnessJob = {
   rule: Rule;
   /** The role's allowlisted skills and the pool they are copied from. */
   skills: { pool: string; names: string[] };
-  /** Fresh credential the host fetched for this run; the harness decides where it goes. */
-  bearer?: string;
 };
 
 /**
@@ -26,7 +25,10 @@ export type PreparedRun = SandboxExtras & {
   dispose(): Promise<void>;
 };
 
-/** The seam: everything harness-specific (config home, staged files, provider options) stays behind it. */
+/**
+ * The seam: everything harness-specific (config home, staged files, provider options, how the model is
+ * reached) stays behind it. A harness holds its model access and resolves the per-run credential itself.
+ */
 export type Harness = {
   name: HarnessName;
   /** Sandbox targets the harness can run on. */
@@ -34,11 +36,9 @@ export type Harness = {
   prepare(job: HarnessJob): Promise<PreparedRun>;
 };
 
-/** A harness before configuration: what startup needs to forward env, check leaks, and build it. */
+/** A harness before configuration. */
 export type HarnessModule = {
   name: HarnessName;
-  /** Env keys forwarded to the sandbox for this harness only, never a global list. */
-  envKeys: readonly string[];
-  /** Parses the harness's own host-side settings; invalid values fail startup. */
-  fromEnv(env: NodeJS.ProcessEnv): Harness;
+  /** Parses the harness's own host-side settings and refuses a gateway it cannot reach; both fail startup. */
+  fromEnv(env: NodeJS.ProcessEnv, access: ModelAccess): Harness;
 };

@@ -3,16 +3,19 @@ import { join } from "node:path";
 import type { ClaudeCodeOptions } from "@ai-hero/sandcastle";
 import { afterEach, describe, expect, it } from "vitest";
 import { claudeAccessEnv } from "../../src/harnesses/claude/access.ts";
-import { createClaudeHarness } from "../../src/harnesses/claude/index.ts";
+import { claudeSettingsFromEnv, createClaudeHarness } from "../../src/harnesses/claude/index.ts";
+import type { ModelAccess } from "../../src/model-access.ts";
 import { cleanScratch, fixturePool, recordingProvider, rule } from "./fixtures.ts";
 
 afterEach(cleanScratch);
+
+const access: ModelAccess = { gateway: "anthropic", credential: { apiKey: "sk-ant" } };
 
 describe("claude harness", () => {
   it("stages the role's skills in a redirected config home the sandbox mounts", async () => {
     const pool = await fixturePool(["a", "b"]);
 
-    const run = await createClaudeHarness().prepare({ rule, skills: { pool, names: ["a"] } });
+    const run = await createClaudeHarness({ access }).prepare({ rule, skills: { pool, names: ["a"] } });
 
     const configDir = run.env.CLAUDE_CONFIG_DIR!;
     expect(existsSync(join(configDir, "skills", "a", "nested", "file.txt"))).toBe(true);
@@ -26,27 +29,34 @@ describe("claude harness", () => {
   it("stages nothing and keeps the default session store without skills", async () => {
     const recorder = recordingProvider<ClaudeCodeOptions>();
 
-    const run = await createClaudeHarness(recorder.factory).prepare({ rule, skills: { pool: "/nowhere", names: [] } });
-    run.agent({ ANTHROPIC_API_KEY: "k" });
+    const run = await createClaudeHarness({ access, provider: recorder.factory }).prepare({ rule, skills: { pool: "/nowhere", names: [] } });
+    run.agent({});
 
     expect(run.mounts).toEqual([]);
     expect(run.env).toEqual({});
-    expect(recorder.calls[0]?.options).toEqual({ env: { ANTHROPIC_API_KEY: "k" }, captureSessions: true });
+    expect(recorder.calls[0]?.options).toEqual({ env: { ANTHROPIC_API_KEY: "sk-ant" }, captureSessions: true });
     await run.dispose();
   });
 
-  it("points session capture at the exported config home and hands the bearer to the agent", async () => {
+  it("reaches the model through the gateway, fetching the IAP bearer per run, over the sandbox env", async () => {
     const pool = await fixturePool(["a"]);
     const recorder = recordingProvider<ClaudeCodeOptions>();
+    const litellm: ModelAccess = { gateway: "litellm", baseUrl: "https://litellm.example", virtualKey: "vk", bearerHelper: "printf fresh" };
 
-    const run = await createClaudeHarness(recorder.factory).prepare({ rule, skills: { pool, names: ["a"] }, bearer: "fresh" });
-    run.agent({ ...run.env, ANTHROPIC_AUTH_TOKEN: "stale" });
+    const run = await createClaudeHarness({ access: litellm, provider: recorder.factory }).prepare({ rule, skills: { pool, names: ["a"] } });
+    run.agent({ ...run.env, ANTHROPIC_AUTH_TOKEN: "stale", CLAUDE_CODE_TMPDIR: "/tmp/run" });
 
     const configDir = run.env.CLAUDE_CONFIG_DIR!;
     expect(recorder.calls[0]).toEqual({
       model: "sonnet",
       options: {
-        env: { CLAUDE_CONFIG_DIR: configDir, ANTHROPIC_AUTH_TOKEN: "fresh" },
+        env: {
+          CLAUDE_CONFIG_DIR: configDir,
+          CLAUDE_CODE_TMPDIR: "/tmp/run",
+          ANTHROPIC_BASE_URL: "https://litellm.example",
+          ANTHROPIC_AUTH_TOKEN: "fresh",
+          ANTHROPIC_CUSTOM_HEADERS: "x-litellm-api-key: Bearer vk",
+        },
         captureSessions: true,
         sessionStorage: { sandboxProjectsDir: join(configDir, "projects") },
       },
@@ -54,11 +64,23 @@ describe("claude harness", () => {
     await run.dispose();
   });
 
+  it("forwards the model aliases it was configured with", async () => {
+    const recorder = recordingProvider<ClaudeCodeOptions>();
+    const settings = claudeSettingsFromEnv({ ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-x", ANTHROPIC_BASE_URL: "ignored" });
+
+    const run = await createClaudeHarness({ access, settings, provider: recorder.factory }).prepare({ rule, skills: { pool: "/nowhere", names: [] } });
+    run.agent({});
+
+    expect(settings).toEqual({ modelAliases: { ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-x" } });
+    expect(recorder.calls[0]?.options?.env).toEqual({ ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-x", ANTHROPIC_API_KEY: "sk-ant" });
+    await run.dispose();
+  });
+
   it("leaves the session store alone when the sandbox did not export the config home (cloud)", async () => {
     const pool = await fixturePool(["a"]);
     const recorder = recordingProvider<ClaudeCodeOptions>();
 
-    const run = await createClaudeHarness(recorder.factory).prepare({ rule, skills: { pool, names: ["a"] } });
+    const run = await createClaudeHarness({ access, provider: recorder.factory }).prepare({ rule, skills: { pool, names: ["a"] } });
     run.agent({});
 
     expect(recorder.calls[0]?.options?.sessionStorage).toBeUndefined();
@@ -68,13 +90,13 @@ describe("claude harness", () => {
   it("fails on a skill the pool does not have", async () => {
     const pool = await fixturePool(["a"]);
 
-    await expect(createClaudeHarness().prepare({ rule, skills: { pool, names: ["nope"] } })).rejects.toThrow(
+    await expect(createClaudeHarness({ access }).prepare({ rule, skills: { pool, names: ["nope"] } })).rejects.toThrow(
       'skills/pool has no skill "nope"',
     );
   });
 
   it("runs on both sandbox targets", () => {
-    expect(createClaudeHarness().sandboxes).toEqual(["local", "cloud"]);
+    expect(createClaudeHarness({ access }).sandboxes).toEqual(["local", "cloud"]);
   });
 });
 

@@ -5,7 +5,7 @@ import type { AgentProvider, run, SandboxProvider } from "@ai-hero/sandcastle";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Card } from "../src/board.ts";
 import type { Harness, HarnessJob, SandboxExtras } from "../src/harnesses/harness.ts";
-import { bearerToken, promptFor, SandcastleRunner, type SandboxFactories } from "../src/runner.ts";
+import { promptFor, SandcastleRunner, type SandboxFactories } from "../src/runner.ts";
 import type { Rule } from "../src/rules.ts";
 
 const rule: Rule = {
@@ -19,13 +19,6 @@ const rule: Rule = {
   harness: "claude",
   promptByLabel: { spec: "spec.md", task: "task.md" },
 };
-
-describe("bearerToken", () => {
-  it("returns the trimmed stdout of a host credential helper, or nothing when it is empty", async () => {
-    expect(await bearerToken("printf '  a+bearer\n'")).toBe("a+bearer");
-    expect(await bearerToken("printf ''")).toBeUndefined();
-  });
-});
 
 describe("promptFor", () => {
   it("picks the prompt mapped to a card label", () => {
@@ -101,8 +94,6 @@ async function harnessed(options: { failRun?: boolean; failSandbox?: boolean } =
   }) as unknown as typeof run;
   const runner = new SandcastleRunner({
     repoPath: "/repo",
-    agentEnv: { ANTHROPIC_API_KEY: "k" },
-    authTokenHelper: "printf bearer",
     harnesses: { claude: harness },
     sandboxes: { local, cloud: local },
     skillsPath: await skillsRoot(),
@@ -112,15 +103,15 @@ async function harnessed(options: { failRun?: boolean; failSandbox?: boolean } =
 }
 
 describe("SandcastleRunner", () => {
-  it("prepares the harness, opens the sandbox with what it staged, and runs the agent it builds", async () => {
+  it("prepares the harness, opens the sandbox with what it staged, and runs the agent it builds from the sandbox env", async () => {
     const wired = await harnessed();
 
     const outcome = await wired.runner.run({ card, rule, target: "local" }, new AbortController().signal);
 
     expect(outcome).toEqual({ status: "done", summary: "ok", branch: "agent/men-7", commits: ["abc"] });
-    expect(wired.jobs[0]).toMatchObject({ rule, skills: { names: ["tdd"] }, bearer: "bearer" });
+    expect(wired.jobs[0]).toEqual({ rule, skills: { pool: expect.stringMatching(/pool$/), names: ["tdd"] } });
     expect(wired.extras[0]).toEqual({ mounts: [{ hostPath: "/staged", sandboxPath: "/staged" }], env: { CONFIG_HOME: "/staged" } });
-    expect(wired.agentEnvs[0]).toEqual({ ANTHROPIC_API_KEY: "k", CONFIG_HOME: "/staged", SANDBOX_TMP: "/tmp/run" });
+    expect(wired.agentEnvs[0]).toEqual({ CONFIG_HOME: "/staged", SANDBOX_TMP: "/tmp/run" });
     expect(wired.runOptions()).toMatchObject({ name: "MEN-7", cwd: "/repo", agent: { name: "fake" } });
     expect(wired.events).toEqual(["prepare", "sandbox", "run", "sandbox disposed", "harness disposed"]);
   });

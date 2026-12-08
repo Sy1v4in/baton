@@ -1,8 +1,6 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import type { AgentJob, AgentOutcome, AgentRunner } from "./dispatcher.ts";
@@ -35,27 +33,10 @@ export function promptFor(rule: Rule, labels: string[]): string {
 
 export type SandboxFactories = Record<SandboxTarget, (extras: SandboxExtras) => Promise<PreparedSandbox>>;
 
-/**
- * The host runs the mode's credential helper (it needs the host's toolchain and tokens, which the
- * sandbox cannot see) and hands the sandbox the static result, so the agent never has to resolve
- * a helper of its own.
- */
-const execFileAsync = promisify(execFile);
-
-export async function bearerToken(command: string): Promise<string | undefined> {
-  const { stdout } = await execFileAsync("/bin/sh", ["-c", command]);
-  const token = stdout.trim();
-  return token || undefined;
-}
-
 export type SandcastleRunnerOptions = {
   /** Host checkout the agents work on. Each card gets its own branch and worktree under `.sandcastle/`. */
   repoPath: string;
-  /** Model credentials and gateway settings. Sandboxes hide `~/.claude`, so they must be passed explicitly. */
-  agentEnv: Record<string, string>;
-  /** Optional host command whose stdout is the per-run bearer handed to the harness, refreshed per run. */
-  authTokenHelper?: string;
-  /** The configured harnesses, keyed by the name a rule refers to. */
+  /** The configured harnesses, keyed by the name a rule refers to. Each one knows how to reach the model. */
   harnesses: Partial<Record<HarnessName, Harness>>;
   sandboxes: SandboxFactories;
   /** Root of the vendored skills pool and role manifests. Resolved relative to the package by default. */
@@ -81,8 +62,7 @@ export class SandcastleRunner implements AgentRunner {
     const branch = branchFor(card.key);
     const skillsPath = this.options.skillsPath ?? defaultSkillsPath();
     const skills = { pool: join(skillsPath, "pool"), names: await loadManifest(skillsPath, rule.role) };
-    const bearer = this.options.authTokenHelper ? await bearerToken(this.options.authTokenHelper) : undefined;
-    const prepared = await harness.prepare({ rule, skills, bearer });
+    const prepared = await harness.prepare({ rule, skills });
     try {
       const sandbox = await this.options.sandboxes[target]({ mounts: prepared.mounts, env: prepared.env });
       try {
@@ -90,7 +70,7 @@ export class SandcastleRunner implements AgentRunner {
         const result = await runAgent({
           name: card.key,
           // The sandbox decides which of the harness's env it exports (cloud drops host paths).
-          agent: prepared.agent({ ...this.options.agentEnv, ...sandbox.agentEnv }),
+          agent: prepared.agent(sandbox.agentEnv ?? {}),
           sandbox: sandbox.provider,
           cwd: this.options.repoPath,
           branchStrategy: { type: "branch", branch },

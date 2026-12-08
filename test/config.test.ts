@@ -1,36 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.ts";
 
-const required = { LINEAR_API_KEY: "lin_api_test", REPO_PATH: "/repo" };
+/** Model access is mandatory; the board tests below do not care which gateway it is. */
+const access = { MODEL_GATEWAY: "anthropic", ANTHROPIC_API_KEY: "sk-ant-test" };
+const required = { LINEAR_API_KEY: "lin_api_test", REPO_PATH: "/repo", ...access };
 
 describe("loadConfig", () => {
   it("names every missing required variable", () => {
     expect(() => loadConfig({})).toThrow("LINEAR_API_KEY, REPO_PATH");
-  });
-
-  it("forwards only model settings to the agent, never the board's API key", () => {
-    const config = loadConfig({
-      ...required,
-      ANTHROPIC_BASE_URL: "https://gateway.example",
-      ANTHROPIC_CUSTOM_HEADERS: "x-api-key: secret",
-      GH_TOKEN: "ghp_test",
-    });
-
-    expect(config.agentEnv).toEqual({
-      ANTHROPIC_BASE_URL: "https://gateway.example",
-      ANTHROPIC_CUSTOM_HEADERS: "x-api-key: secret",
-    });
-  });
-
-  it("exposes a host credential helper without forwarding it to the agent", () => {
-    const config = loadConfig({
-      ...required,
-      ANTHROPIC_BASE_URL: "https://litellm.example",
-      ANTHROPIC_AUTH_TOKEN_HELPER: "gcloud auth print-identity-token --audiences=x",
-    });
-
-    expect(config.authTokenHelper).toBe("gcloud auth print-identity-token --audiences=x");
-    expect(config.agentEnv).toEqual({ ANTHROPIC_BASE_URL: "https://litellm.example" });
   });
 
   it("defaults to the MEN team, the agent label and a 30 second poll", () => {
@@ -67,6 +44,7 @@ describe("loadConfig with a GitHub board", () => {
       GITHUB_REPO: "psst",
       GITHUB_PROJECT_NUMBER: "1",
       REPO_PATH: "/repo",
+      ...access,
     });
 
     expect(config.board).toEqual({
@@ -86,20 +64,6 @@ describe("loadConfig with a GitHub board", () => {
     });
   });
 
-  it("never forwards board credentials to the agent", () => {
-    const config = loadConfig({
-      BOARD: "github",
-      GITHUB_TOKEN: "ghp_test",
-      GITHUB_OWNER: "Sy1v4in",
-      GITHUB_REPO: "psst",
-      GITHUB_PROJECT_NUMBER: "1",
-      REPO_PATH: "/repo",
-      ANTHROPIC_BASE_URL: "https://gateway.example",
-    });
-
-    expect(config.agentEnv).toEqual({ ANTHROPIC_BASE_URL: "https://gateway.example" });
-  });
-
   it("honours AGENT_LABEL over the board default", () => {
     const config = loadConfig({
       BOARD: "github",
@@ -109,6 +73,7 @@ describe("loadConfig with a GitHub board", () => {
       GITHUB_PROJECT_NUMBER: "1",
       REPO_PATH: "/repo",
       AGENT_LABEL: "custom",
+      ...access,
     });
 
     expect(config.dispatcher.label).toBe("custom");
@@ -127,59 +92,25 @@ describe("loadConfig with a GitHub board", () => {
         GITHUB_REPO: "psst",
         GITHUB_PROJECT_NUMBER: "0",
         REPO_PATH: "/repo",
+        ...access,
       }),
     ).toThrow("GITHUB_PROJECT_NUMBER must be a positive integer");
   });
 });
 
 describe("loadConfig with a harness", () => {
-  it("defaults to the claude harness and forwards its model env", () => {
-    const config = loadConfig({ ...required, ANTHROPIC_API_KEY: "sk-ant-test" });
+  it("defaults to the claude harness", () => {
+    const config = loadConfig(required);
 
     expect(config.dispatcher.rules[0]?.harness).toBe("claude");
-    expect(config.agentEnv).toEqual({ ANTHROPIC_API_KEY: "sk-ant-test" });
+    expect(Object.keys(config.harnesses)).toEqual(["claude"]);
   });
 
-  it("runs on pi when AGENT_HARNESS=pi, forwarding only pi's env keys", () => {
-    const config = loadConfig({
-      ...required,
-      AGENT_HARNESS: "pi",
-      ANTHROPIC_API_KEY: "sk-ant-test",
-      ANTHROPIC_BASE_URL: "https://gateway.example",
-    });
+  it("runs on pi when AGENT_HARNESS=pi, building only that harness", () => {
+    const config = loadConfig({ ...required, AGENT_HARNESS: "pi" });
 
     expect(config.dispatcher.rules[0]?.harness).toBe("pi");
-    expect(config.agentEnv).toEqual({
-      ANTHROPIC_API_KEY: "sk-ant-test",
-      ANTHROPIC_BASE_URL: "https://gateway.example",
-    });
-  });
-
-  it("forwards pi's own credential env (openrouter) but not unwired providers", () => {
-    const config = loadConfig({
-      ...required,
-      AGENT_HARNESS: "pi",
-      OPENROUTER_API_KEY: "sk-or-test",
-      OPENAI_API_KEY: "sk-openai-test",
-    });
-
-    expect(config.agentEnv).toEqual({ OPENROUTER_API_KEY: "sk-or-test" });
-  });
-
-  it("ignores env vars of harnesses that are not wired at all", () => {
-    const config = loadConfig({ ...required, AGENT_HARNESS: "pi", OPENAI_API_KEY: "sk-openai-test" });
-
-    expect(config.agentEnv).toEqual({});
-  });
-
-  it("rejects env credentials belonging to a wired but unselected harness", () => {
-    expect(() =>
-      loadConfig({ ...required, AGENT_HARNESS: "pi", ANTHROPIC_DEFAULT_SONNET_MODEL: "sonnet" }),
-    ).toThrow(/AGENT_HARNESS=pi but environment has credentials for another harness: ANTHROPIC_DEFAULT_SONNET_MODEL/);
-  });
-
-  it("allows env keys shared between harnesses", () => {
-    expect(() => loadConfig({ ...required, AGENT_HARNESS: "pi", ANTHROPIC_API_KEY: "sk-ant-test" })).not.toThrow();
+    expect(Object.keys(config.harnesses)).toEqual(["pi"]);
   });
 
   it("rejects an unknown AGENT_HARNESS value", () => {
@@ -188,15 +119,24 @@ describe("loadConfig with a harness", () => {
     );
   });
 
-  it("builds only the harnesses the rules run on", () => {
-    expect(Object.keys(loadConfig(required).harnesses)).toEqual(["claude"]);
-    expect(Object.keys(loadConfig({ ...required, AGENT_HARNESS: "pi" }).harnesses)).toEqual(["pi"]);
-  });
-
   it("fails startup on an invalid pi setting only when pi runs", () => {
     expect(() => loadConfig({ ...required, AGENT_HARNESS: "pi", AGENT_THINKING: "extreme" })).toThrow(
       "AGENT_THINKING must be one of off|minimal|low|medium|high|xhigh",
     );
     expect(() => loadConfig({ ...required, AGENT_THINKING: "extreme" })).not.toThrow();
+  });
+});
+
+describe("loadConfig with model access", () => {
+  it("fails startup without a model gateway", () => {
+    expect(() => loadConfig({ LINEAR_API_KEY: "lin_api_test", REPO_PATH: "/repo" })).toThrow("MODEL_GATEWAY is required");
+  });
+
+  it("refuses at startup a gateway the selected harness cannot reach", () => {
+    const subscription = { MODEL_GATEWAY: "anthropic", CLAUDE_CODE_OAUTH_TOKEN: "oat" };
+    const env = { LINEAR_API_KEY: "lin_api_test", REPO_PATH: "/repo", ...subscription };
+
+    expect(() => loadConfig({ ...env, AGENT_HARNESS: "pi" })).toThrow("pi cannot use CLAUDE_CODE_OAUTH_TOKEN");
+    expect(() => loadConfig(env)).not.toThrow();
   });
 });
