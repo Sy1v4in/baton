@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ClaudeCodeOptions } from "@ai-hero/sandcastle";
 import { afterEach, describe, expect, it } from "vitest";
+import { claudeAccessEnv } from "../../src/harnesses/claude/access.ts";
 import { createClaudeHarness } from "../../src/harnesses/claude/index.ts";
 import { cleanScratch, fixturePool, recordingProvider, rule } from "./fixtures.ts";
 
@@ -74,5 +75,37 @@ describe("claude harness", () => {
 
   it("runs on both sandbox targets", () => {
     expect(createClaudeHarness().sandboxes).toEqual(["local", "cloud"]);
+  });
+});
+
+describe("claudeAccessEnv", () => {
+  it("uses an Anthropic key or a Claude subscription token as is", () => {
+    expect(claudeAccessEnv({ gateway: "anthropic", credential: { apiKey: "sk-ant" } })).toEqual({ ANTHROPIC_API_KEY: "sk-ant" });
+    expect(claudeAccessEnv({ gateway: "anthropic", credential: { oauthToken: "oat" } })).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "oat" });
+  });
+
+  it("reaches OpenRouter the way OpenRouter documents for Claude Code", () => {
+    expect(claudeAccessEnv({ gateway: "openrouter", apiKey: "sk-or" })).toEqual({
+      ANTHROPIC_BASE_URL: "https://openrouter.ai/api",
+      ANTHROPIC_AUTH_TOKEN: "sk-or",
+      ANTHROPIC_API_KEY: "",
+    });
+  });
+
+  it("sends the IAP bearer as the token and the virtual key as a custom header behind an IAP", () => {
+    expect(
+      claudeAccessEnv({ gateway: "litellm", baseUrl: "https://litellm.example", virtualKey: "sk-litellm", bearer: "iap" }),
+    ).toEqual({
+      ANTHROPIC_BASE_URL: "https://litellm.example",
+      ANTHROPIC_AUTH_TOKEN: "iap",
+      ANTHROPIC_CUSTOM_HEADERS: "x-litellm-api-key: Bearer sk-litellm",
+    });
+  });
+
+  it("sends the virtual key as the token without an IAP", () => {
+    expect(claudeAccessEnv({ gateway: "litellm", baseUrl: "https://litellm.example", virtualKey: "sk-litellm" })).toEqual({
+      ANTHROPIC_BASE_URL: "https://litellm.example",
+      ANTHROPIC_AUTH_TOKEN: "sk-litellm",
+    });
   });
 });
