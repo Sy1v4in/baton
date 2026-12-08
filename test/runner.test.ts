@@ -94,6 +94,12 @@ async function harnessed(options: { failRun?: boolean; failSandbox?: boolean } =
   }) as unknown as typeof run;
   const runner = new SandcastleRunner({
     repoPath: "/repo",
+    base: {
+      ref: "origin/main",
+      refresh: async () => {
+        events.push("base refreshed");
+      },
+    },
     harnesses: { claude: harness },
     sandboxes: { local, cloud: local },
     skillsPath: await skillsRoot(),
@@ -112,8 +118,21 @@ describe("SandcastleRunner", () => {
     expect(wired.jobs[0]).toEqual({ rule, skills: { pool: expect.stringMatching(/pool$/), names: ["tdd"] } });
     expect(wired.extras[0]).toEqual({ mounts: [{ hostPath: "/staged", sandboxPath: "/staged" }], env: { CONFIG_HOME: "/staged" } });
     expect(wired.agentEnvs[0]).toEqual({ CONFIG_HOME: "/staged", SANDBOX_TMP: "/tmp/run" });
-    expect(wired.runOptions()).toMatchObject({ name: "MEN-7", cwd: "/repo", agent: { name: "fake" } });
+    expect(wired.runOptions()).toMatchObject({
+      name: "MEN-7",
+      cwd: "/repo",
+      agent: { name: "fake" },
+      branchStrategy: { type: "branch", branch: "agent/men-7", baseBranch: "origin/main" },
+    });
     expect(wired.events).toEqual(["prepare", "sandbox", "run", "sandbox disposed", "harness disposed"]);
+  });
+
+  it("refreshes the base it forks card branches from", async () => {
+    const wired = await harnessed();
+
+    await wired.runner.refreshBase();
+
+    expect(wired.events).toEqual(["base refreshed"]);
   });
 
   it("disposes of the sandbox and the staging when the agent fails", async () => {

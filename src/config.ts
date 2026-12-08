@@ -28,6 +28,8 @@ export type BoardConfig =
 export type AppConfig = {
   board: BoardConfig;
   repoPath: string;
+  /** Branch of `origin` that new agent branches fork from, fetched before agents start. */
+  baseBranch: string;
   pollIntervalMs: number;
   /** The configured harness of every harness a rule runs on, each holding the model access it translates. */
   harnesses: Partial<Record<HarnessName, Harness>>;
@@ -96,6 +98,7 @@ function common(env: NodeJS.ProcessEnv, kind: "linear" | "github", harness: Harn
   const rules = defaultRules(kind, env.AGENT_MODEL ?? "sonnet", harness);
   return {
     repoPath: env.REPO_PATH as string,
+    baseBranch: env.BASE_BRANCH || "main",
     pollIntervalMs: parseChoice(pollIntervalSchema, env.POLL_INTERVAL_SECONDS ?? "30") * 1000,
     harnesses: harnessesFor(env, rules, access),
     dispatcher: {

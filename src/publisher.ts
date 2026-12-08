@@ -1,10 +1,7 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import type { Card } from "./board.ts";
 import type { AgentOutcome, Publisher } from "./dispatcher.ts";
 import { graphqlRequest } from "./github/graphql.ts";
-
-const execFileAsync = promisify(execFile);
+import { gitRunner } from "./git.ts";
 
 const REPO_INFO = `
   query RepoInfo($owner: String!, $name: String!) {
@@ -113,11 +110,4 @@ async function withRetries<T>(fn: () => Promise<T>, attempts: number, sleep: (ms
 
 function backoffMs(attempt: number): number {
   return Math.min(500 * 2 ** attempt, 10_000);
-}
-
-function gitRunner(repoPath: string): (args: string[]) => Promise<string> {
-  return async (args) => {
-    const { stdout } = await execFileAsync("git", args, { cwd: repoPath });
-    return stdout;
-  };
 }

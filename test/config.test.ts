@@ -18,6 +18,11 @@ describe("loadConfig", () => {
     expect(config.dispatcher.label).toBe("agent");
     expect(config.dispatcher.rules[0]?.promptByLabel).toBeUndefined();
     expect(config.pollIntervalMs).toBe(30_000);
+    expect(config.baseBranch).toBe("main");
+  });
+
+  it("forks agent branches from the BASE_BRANCH it is given", () => {
+    expect(loadConfig({ ...required, BASE_BRANCH: "develop" }).baseBranch).toBe("develop");
   });
 
   it("rejects a non-positive poll interval", () => {

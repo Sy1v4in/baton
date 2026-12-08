@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
 import { z } from "zod";
+import type { BaseRef } from "./base.ts";
 import type { AgentJob, AgentOutcome, AgentRunner } from "./dispatcher.ts";
 import type { Harness, HarnessName, SandboxExtras } from "./harnesses/harness.ts";
 import type { Rule, SandboxTarget } from "./rules.ts";
@@ -36,6 +37,8 @@ export type SandboxFactories = Record<SandboxTarget, (extras: SandboxExtras) => 
 export type SandcastleRunnerOptions = {
   /** Host checkout the agents work on. Each card gets its own branch and worktree under `.sandcastle/`. */
   repoPath: string;
+  /** The ref a card's branch forks from when it does not exist yet. */
+  base: BaseRef;
   /** The configured harnesses, keyed by the name a rule refers to. Each one knows how to reach the model. */
   harnesses: Partial<Record<HarnessName, Harness>>;
   sandboxes: SandboxFactories;
@@ -51,6 +54,10 @@ export class SandcastleRunner implements AgentRunner {
 
   constructor(options: SandcastleRunnerOptions) {
     this.options = options;
+  }
+
+  refreshBase(): Promise<void> {
+    return this.options.base.refresh();
   }
 
   async run({ card, rule, target }: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
@@ -73,7 +80,8 @@ export class SandcastleRunner implements AgentRunner {
           agent: prepared.agent(sandbox.agentEnv ?? {}),
           sandbox: sandbox.provider,
           cwd: this.options.repoPath,
-          branchStrategy: { type: "branch", branch },
+          // An existing branch keeps its history: Sandcastle only uses the base to create a new one.
+          branchStrategy: { type: "branch", branch, baseBranch: this.options.base.ref },
           promptFile: promptFor(rule, card.labels),
           // Prompt arguments are inert text in Sandcastle, so card content cannot inject shell commands.
           promptArgs: {

@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { remoteBase } from "./base.ts";
 import type { Board } from "./board.ts";
 import { GitHubBoard } from "./boards/github.ts";
 import { LinearBoard } from "./boards/linear.ts";
@@ -32,11 +33,15 @@ function describeBoard(config: AppConfig): string {
 
 const config = loadConfig(process.env);
 await assertWorktree(config.repoPath);
+const base = remoteBase(config.repoPath, config.baseBranch);
+// Fetched once before polling so a wrong BASE_BRANCH or an unreachable remote fails at startup.
+await base.refresh();
 const board = buildBoard(config);
 validateConfig(config.dispatcher, await board.states());
 
 const runner = new SandcastleRunner({
   repoPath: config.repoPath,
+  base,
   harnesses: config.harnesses,
   sandboxes: defaultSandboxes,
 });
