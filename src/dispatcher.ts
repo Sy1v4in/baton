@@ -126,7 +126,7 @@ export class Dispatcher {
       await this.board.moveCard(card.id, rule.claim);
       if (this.board.claim) {
         try {
-          await this.board.claim(card.id, rule.model);
+          await this.board.claim(card.id, `${rule.model}@${rule.harness}`);
         } catch (error) {
           // Ownership markers are cosmetic; a failed claim must not lose the run.
           this.log.warn(`${card.key}: could not write ownership markers: ${describe(error)}`);
@@ -137,7 +137,7 @@ export class Dispatcher {
       throw error;
     }
     const target: SandboxTarget = card.labels.includes(this.config.cloudLabel) ? "cloud" : "local";
-    this.log.info(`${card.key}: "${rule.trigger}" -> ${rule.role} agent (${target} sandbox)`);
+    this.log.info(`${card.key}: "${rule.trigger}" -> ${rule.role} agent (${rule.harness}, ${target} sandbox)`);
     job.done = this.execute({ card, rule, target }, job);
   }
 

@@ -1,30 +1,31 @@
 import { fileURLToPath } from "node:url";
+import { z } from "zod";
 import type { DispatcherConfig, Rule } from "./rules.ts";
+import { HARNESSES, type Harness } from "./harnesses.ts";
 
 const promptPath = (name: string) => fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
 
 /**
- * Model access is configured by whatever Claude Code env vars the operator sets and forwarded to the
- * sandbox as-is: an Anthropic key, an OpenRouter base URL plus key, or a LiteLLM gateway with custom
- * headers. Board and repository credentials are never in this set.
+ * Model access is configured by whatever env vars the operator sets, forwarded to the sandbox as-is
+ * for the *selected harness only*: an Anthropic key, an OpenRouter base URL plus key, or a LiteLLM
+ * gateway with custom headers. Board and repository credentials are never in this set.
  */
-const AGENT_ENV_KEYS = [
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_BASE_URL",
-  "ANTHROPIC_CUSTOM_HEADERS",
-  "ANTHROPIC_DEFAULT_OPUS_MODEL",
-  "ANTHROPIC_DEFAULT_SONNET_MODEL",
-  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-  "CLAUDE_CODE_OAUTH_TOKEN",
-];
+export const harnessSchema = z.enum(["claude", "pi"], {
+  error: (issue) => ({ message: `AGENT_HARNESS must be one of "claude", "pi", got "${String(issue.input)}"` }),
+});
+export const thinkingSchema = z.enum(["off", "minimal", "low", "medium", "high", "xhigh"], {
+  error: (issue) => ({ message: `AGENT_THINKING must be one of off|minimal|low|medium|high|xhigh, got "${String(issue.input)}"` }),
+});
 
-/**
- * A host-side command whose stdout becomes the sandbox's `ANTHROPIC_AUTH_TOKEN`, refreshed at every
- * run. For gateways that need a short-lived bearer token (e.g. behind an IAP) which cannot be stored
- * in the repo or forwarded by the sandbox itself.
- */
-const AUTH_TOKEN_HELPER_ENV = "ANTHROPIC_AUTH_TOKEN_HELPER";
+/** zod's ZodError message is a JSON dump of its issues; surface the first issue's message instead. */
+function parseChoice<T>(schema: z.ZodType<T>, raw: string): T {
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? `invalid value "${raw}"`);
+  return parsed.data;
+}
+export const pollIntervalSchema = z.coerce
+  .number({ error: () => ({ message: "POLL_INTERVAL_SECONDS must be a positive number" }) })
+  .refine((seconds) => seconds > 0, { message: "POLL_INTERVAL_SECONDS must be a positive number" });
 
 export type BoardConfig =
   | { kind: "linear"; linear: { apiKey: string; teamKey: string } }
@@ -34,14 +35,17 @@ export type AppConfig = {
   board: BoardConfig;
   repoPath: string;
   pollIntervalMs: number;
+  /** Model-access env for the selected harness only. */
   agentEnv: Record<string, string>;
   /** Optional host command whose stdout becomes the agent's `ANTHROPIC_AUTH_TOKEN`. */
   authTokenHelper?: string;
+  /** Reasoning level passed to harnesses that accept one (pi). */
+  thinking: z.infer<typeof thinkingSchema>;
   dispatcher: DispatcherConfig;
 };
 
 /** State names match the board's Status options: MEN case on Linear, the real (lower-cased) options on GitHub. */
-function defaultRules(kind: "linear" | "github", model: string): Rule[] {
+function defaultRules(kind: "linear" | "github", model: string, harness: Harness): Rule[] {
   const names = kind === "linear" ? { claim: "In Progress", success: "In Review" } : { claim: "In progress", success: "In review" };
   const builder: Rule = {
     role: "builder",
@@ -51,12 +55,33 @@ function defaultRules(kind: "linear" | "github", model: string): Rule[] {
     failure: "Blocked",
     promptFile: promptPath("builder"),
     model,
+    harness,
   };
   if (kind === "github") {
     // Spec cards implement the whole spec, task cards a single ticket; both delegate to the mounted skills.
     builder.promptByLabel = { spec: promptPath("spec"), task: promptPath("task") };
   }
   return [builder];
+}
+
+/**
+ * The model-access env for the selected harness, plus a guard against foreign credentials: an env var
+ * belonging to a *wired but unselected* harness (and not shared with the selected one) fails startup.
+ */
+function agentEnvFor(env: NodeJS.ProcessEnv, harness: Harness): Record<string, string> {
+  const selected = HARNESSES[harness];
+  const selectedKeys = new Set<string>(selected.envKeys);
+  const foreign = Object.entries(HARNESSES)
+    .filter(([name]) => name !== harness)
+    .flatMap(([, descriptor]) => descriptor.envKeys)
+    .filter((key) => !selectedKeys.has(key))
+    .filter((key) => env[key] !== undefined);
+  if (foreign.length > 0) {
+    throw new Error(
+      `AGENT_HARNESS=${harness} but environment has credentials for another harness: ${foreign.join(", ")}`,
+    );
+  }
+  return Object.fromEntries(selected.envKeys.flatMap((key) => (env[key] ? [[key, env[key]] as const] : [])));
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
@@ -69,6 +94,10 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       : ["GITHUB_TOKEN", "GITHUB_OWNER", "GITHUB_REPO", "GITHUB_PROJECT_NUMBER"];
   const missing = [...boardKeys, "REPO_PATH"].filter((key) => !env[key]);
   if (missing.length > 0) throw new Error(`Missing required environment variables: ${missing.join(", ")}`);
+
+  const harness = parseChoice(harnessSchema, env.AGENT_HARNESS ?? "claude");
+  const thinking = parseChoice(thinkingSchema, env.AGENT_THINKING ?? "off");
+  const agentEnv = agentEnvFor(env, harness);
 
   if (kind === "github") {
     const projectNumber = positiveInt(env, "GITHUB_PROJECT_NUMBER");
@@ -83,27 +112,25 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
           driverField: env.GITHUB_DRIVER_FIELD ?? "Driver",
         },
       },
-      ...common(env, "github"),
+      ...common(env, "github", harness, thinking, agentEnv),
     };
   }
-  return { board: linearBoard(env), ...common(env, "linear") };
+  return { board: linearBoard(env), ...common(env, "linear", harness, thinking, agentEnv) };
 }
 
 function linearBoard(env: NodeJS.ProcessEnv): BoardConfig {
   return { kind: "linear", linear: { apiKey: env.LINEAR_API_KEY as string, teamKey: env.LINEAR_TEAM_KEY ?? "MEN" } };
 }
 
-function common(env: NodeJS.ProcessEnv, kind: "linear" | "github") {
-  const agentEnv = Object.fromEntries(
-    AGENT_ENV_KEYS.flatMap((key) => (env[key] ? [[key, env[key]] as const] : [])),
-  );
+function common(env: NodeJS.ProcessEnv, kind: "linear" | "github", harness: Harness, thinking: z.infer<typeof thinkingSchema>, agentEnv: Record<string, string>): Omit<AppConfig, "board"> {
   return {
     repoPath: env.REPO_PATH as string,
-    pollIntervalMs: positiveNumber(env, "POLL_INTERVAL_SECONDS", 30) * 1000,
+    pollIntervalMs: parseChoice(pollIntervalSchema, env.POLL_INTERVAL_SECONDS ?? "30") * 1000,
     agentEnv,
-    authTokenHelper: env[AUTH_TOKEN_HELPER_ENV] || undefined,
+    authTokenHelper: env.ANTHROPIC_AUTH_TOKEN_HELPER || undefined,
+    thinking,
     dispatcher: {
-      rules: defaultRules(kind, env.AGENT_MODEL ?? "sonnet"),
+      rules: defaultRules(kind, env.AGENT_MODEL ?? "sonnet", harness),
       label: env.AGENT_LABEL ?? (kind === "github" ? "ready-for-agent" : "agent"),
       cloudLabel: env.CLOUD_LABEL ?? "agent:cloud",
       maxConcurrent: positiveInt(env, "MAX_CONCURRENT", 2),
@@ -116,13 +143,5 @@ function positiveInt(env: NodeJS.ProcessEnv, key: string, fallback?: number): nu
   if (raw === undefined || raw === "") return fallback ?? Number.NaN;
   const value = Number(raw);
   if (!Number.isInteger(value) || value <= 0) throw new Error(`${key} must be a positive integer, got "${raw}"`);
-  return value;
-}
-
-function positiveNumber(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
-  const raw = env[key];
-  if (raw === undefined || raw === "") return fallback;
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value <= 0) throw new Error(`${key} must be a positive number, got "${raw}"`);
   return value;
 }

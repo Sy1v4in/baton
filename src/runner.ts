@@ -1,10 +1,12 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { claudeCode, Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
+import { Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
 import { z } from "zod";
+import { thinkingSchema } from "./config.ts";
+import { HARNESSES, type HarnessDescriptor } from "./harnesses.ts";
 import type { AgentJob, AgentOutcome, AgentRunner } from "./dispatcher.ts";
 import type { Rule, SandboxTarget } from "./rules.ts";
 import { defaultSkillsPath, loadManifest, stageSkills, type SandboxExtras } from "./skills.ts";
@@ -54,6 +56,8 @@ export type SandcastleRunnerOptions = {
   agentEnv: Record<string, string>;
   /** Optional host command whose stdout becomes the agent's `ANTHROPIC_AUTH_TOKEN`, refreshed per run. */
   authTokenHelper?: string;
+  /** Reasoning level for harnesses that accept one (pi); ignored by claude. */
+  thinking?: z.infer<typeof thinkingSchema>;
   sandboxes: SandboxFactories;
   /** Root of the vendored skills pool and role manifests. Resolved relative to the package by default. */
   skillsPath?: string;
@@ -68,28 +72,31 @@ export class SandcastleRunner implements AgentRunner {
   }
 
   async run({ card, rule, target }: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
+    if (target === "cloud" && rule.harness !== "claude") {
+      throw new Error(`harness "${rule.harness}" is not supported in the cloud sandbox (only claude is)`);
+    }
     const branch = branchFor(card.key);
-    const { extras, stagingDir } = await this.prepareSkills(rule);
+    const harness = HARNESSES[rule.harness];
+    const { extras, stagingDir } = await this.prepareSkills(rule, harness);
     const sandbox = await this.options.sandboxes[target](extras);
     const agentEnv = { ...this.options.agentEnv, ...sandbox.agentEnv };
     if (this.options.authTokenHelper) {
       const token = await bearerToken(this.options.authTokenHelper);
       if (token) agentEnv.ANTHROPIC_AUTH_TOKEN = token;
     }
-    const claudeOptions = (() => {
-      const base = { env: agentEnv };
-      // Staged skills redirect CLAUDE_CONFIG_DIR to a private staging dir, so Claude's
-      // session transcripts land under <configDir>/projects, not $HOME/.claude/projects.
-      // Point the capture there, or Sandcastle fails to find the session file (ENOENT).
-      const configDir = agentEnv.CLAUDE_CONFIG_DIR;
-      return configDir
-        ? { ...base, sessionStorage: { sandboxProjectsDir: posix.join(configDir, "projects") } }
-        : base;
-    })();
+    const options: Record<string, unknown> = { env: agentEnv, captureSessions: harness.captureSessions };
+    const configDir = agentEnv[harness.skills.configEnv];
+    if (configDir) {
+      // Staged skills redirect the harness's config home to a private staging dir, so its session
+      // transcripts land there too, not in the sandbox's default home. Point the capture at the
+      // redirected transcripts dir, or Sandcastle fails to find the session file (ENOENT).
+      options.sessionStorage = { [harness.sessionStorage.field]: harness.sessionStorage.dir(configDir) };
+    }
+    if (harness.thinking && this.options.thinking) options.thinking = this.options.thinking;
     try {
       const result = await run({
         name: card.key,
-        agent: claudeCode(rule.model, claudeOptions),
+        agent: harness.provider(rule.model, options),
         sandbox: sandbox.provider,
         cwd: this.options.repoPath,
         branchStrategy: { type: "branch", branch },
@@ -113,19 +120,23 @@ export class SandcastleRunner implements AgentRunner {
     }
   }
 
-  /** Stages the rule's role manifest skills into a disposable home the sandbox mounts read-write. */
-  private async prepareSkills(rule: Rule): Promise<{ extras: SandboxExtras; stagingDir: string | null }> {
+  /** Stages the rule's role manifest skills into a disposable config home the sandbox mounts read-write. */
+  private async prepareSkills(
+    rule: Rule,
+    harness: HarnessDescriptor,
+  ): Promise<{ extras: SandboxExtras; stagingDir: string | null }> {
     const skillsPath = this.options.skillsPath ?? defaultSkillsPath();
     const names = await loadManifest(skillsPath, rule.role);
     if (names.length === 0) return { extras: { mounts: [], env: {} }, stagingDir: null };
-    const stagingDir = await realpath(await mkdtemp(join(tmpdir(), "kanban-skills-")));
-    await stageSkills(join(skillsPath, "pool"), names, join(stagingDir, ".claude", "skills"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "kanban-skills-")));
+    const configDir = harness.skills.configDir(root);
+    await stageSkills(join(skillsPath, "pool"), names, harness.skills.skillsDir(configDir));
     return {
       extras: {
-        mounts: [{ hostPath: stagingDir, sandboxPath: stagingDir }],
-        env: { CLAUDE_CONFIG_DIR: join(stagingDir, ".claude") },
+        mounts: [{ hostPath: root, sandboxPath: root }],
+        env: { [harness.skills.configEnv]: configDir },
       },
-      stagingDir,
+      stagingDir: root,
     };
   }
 }

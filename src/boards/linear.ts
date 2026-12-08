@@ -93,6 +93,13 @@ export class LinearBoard implements Board {
     if (!data.commentCreate.success) throw new Error(`Linear refused the comment on ${cardId}`);
   }
 
+  /** Linear has no ownership field; the claim surfaces the agent's runtime as a comment, mirroring GitHub's Driver. */
+  async claim(cardId: string, driver: string): Promise<void> {
+    const body = `**[agent:${driver}]**\n\nAgent claimed this card and is working on it.`;
+    const data = await this.request<{ commentCreate: { success: boolean } }>(CREATE_COMMENT, { issueId: cardId, body });
+    if (!data.commentCreate.success) throw new Error(`Linear refused the claim comment on ${cardId}`);
+  }
+
   private stateIdsByName(): Promise<Map<string, string>> {
     this.stateIds ??= this.request<{ workflowStates: { nodes: { id: string; name: string }[] } }>(WORKFLOW_STATES, {
       teamKey: this.teamKey,

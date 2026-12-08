@@ -39,6 +39,7 @@ const runner = new SandcastleRunner({
   repoPath: config.repoPath,
   agentEnv: config.agentEnv,
   authTokenHelper: config.authTokenHelper,
+  thinking: config.thinking,
   sandboxes: defaultSandboxes,
 });
 const publisher =

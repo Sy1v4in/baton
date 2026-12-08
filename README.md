@@ -40,14 +40,16 @@ La condition « non-propriété » s'applique à GitHub : la carte n'a ni assign
 - **Carte** = une issue du repo ; les draft items et les pull requests ne sont jamais dispatchés. L'état est la valeur du champ **Status** du projet — pas l'état open/closed de l'issue.
 - **Noms d'états** : les options réelles du champ Status, casse sensible (`Backlog`, `Ready`, `In progress`, `In review`, `Blocked`, `Done`). `states()` les lit au démarrage et valide les règles.
 - **Garde-fou** : label `ready-for-agent` (défaut GitHub) + carte en `Ready` sans assignee ni `Driver`.
-- **Claim** : `In progress`, assignee = propriétaire du token, `Driver` = nom du modèle (champ texte du projet, nom configurable).
+- **Claim** : `In progress`, assignee = propriétaire du token, `Driver` = `model@harness` (champ texte du projet, nom configurable).
 - **Succès** : l'hôte pousse `agent/<numéro>` vers `origin` et ouvre la PR (« Part of #N », jamais `Closes`) puis passe la carte en `In review`. Échec de publication : 3 tentatives avec backoff, puis `Blocked`.
 - **Workflow par label** : une carte `spec` suit `/implement-spec` (spec découpée en tickets, implémentée sur une branche d'intégration, que l'agent rend pour publication), une carte `task` suit `/implement` — sélectionnés par `promptByLabel` dans la règle.
 - **Un processus par repo** : pour un board possédé par un compte utilisateur, un **PAT classic** avec les scopes `project` (Projects v2 lecture/écriture) et `repo` (issues, pull requests, push) — les fine-grained PATs ne peuvent pas accéder aux projets user-owned (gap documenté GitHub) ; pour un board d'organisation, fine-grained avec *Projects* (read/write) + *Issues/Pull requests* (read/write).
 
-## Accès au modèle
+## Harness et accès au modèle
 
-La sandbox cache `~/.claude`, donc l'accès au modèle est configuré par variables d'environnement forwardées dans la sandbox (voir `.env.example`). Tout jeu de variables Claude Code fonctionne : une clé Anthropic (`ANTHROPIC_API_KEY`), OpenRouter (`ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY`), ou un LiteLLM gateway (`ANTHROPIC_BASE_URL` + `ANTHROPIC_CUSTOM_HEADERS`). Un `managed-settings.json` système peut imposer un `apiKeyHelper` via un chemin relatif à `$HOME` : dans la sandbox ce script n'existe pas, mais dès qu'au moins un credential env est fourni, Claude Code n'invoque plus le helper. Pour un accès par bearer court (gateway derrière un IAP), définissez `ANTHROPIC_AUTH_TOKEN_HELPER` : la commande est exécutée sur l'hôte (qui a gcloud et les droits) avant chaque run, et son stdout devient `ANTHROPIC_AUTH_TOKEN` dans la sandbox.
+Le harnais d'agent est configurable via `AGENT_HARNESS` (défaut `claude`), par règle via le champ `Rule.harness`. En plus de Claude Code, le seam fournit `pi` (mêmes skills `SKILL.md` et même jeu de variables anthropic-compatible, reasoning via `AGENT_THINKING`). Les variables d'environnement du harnais sélectionné sont forwardées telles quelles dans la sandbox (voir `.env.example`) ; une clé appartenant à un harnais câblé mais non sélectionné fait échouer le démarrage plutôt que de fuir dans un run. La capture de session et le staging des skills sont paramétrés par harnais (voir `docs/specs/harness-seam.md`).
+
+Côté Claude Code : tout jeu de variables Claude Code fonctionne — une clé Anthropic (`ANTHROPIC_API_KEY`), OpenRouter (`ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY`), ou un LiteLLM gateway (`ANTHROPIC_BASE_URL` + `ANTHROPIC_CUSTOM_HEADERS`). Un `managed-settings.json` système peut imposer un `apiKeyHelper` via un chemin relatif à `$HOME` : dans la sandbox ce script n'existe pas, mais dès qu'au moins un credential env est fourni, Claude Code n'invoque plus le helper. Pour un accès par bearer court (gateway derrière un IAP), définissez `ANTHROPIC_AUTH_TOKEN_HELPER` : la commande est exécutée sur l'hôte (qui a gcloud et les droits) avant chaque run, et son stdout devient `ANTHROPIC_AUTH_TOKEN` dans la sandbox.
 
 ## Lancer
 
@@ -75,6 +77,7 @@ npm run typecheck
 ## Limites connues
 
 - **Authentification du modèle dépend d'un credential env fourni.** Sans aucune variable d'accès dans `.env`, l'agent ne peut pas joindre un modèle ; prévoir au moins `ANTHROPIC_API_KEY`, ou une base URL + clé OpenRouter, ou un LiteLLM + helper bearer.
-- **Mode cloud non testé.** La passerelle LiteLLM interne n'est probablement pas joignable depuis E2B, le code du dépôt part chez un tiers, et la publication (push/PR) ne peut pas partir de l'hôte puisque le code vit dans la sandbox E2B : à réserver à des dépôts autorisés et en sandbox local.
+- **Mode cloud non testé.** La passerelle LiteLLM interne n'est probablement pas joignable depuis E2B, le code du dépôt part chez un tiers, et la publication (push/PR) ne peut pas partir de l'hôte puisque le code vit dans la sandbox E2B : à réserver à des dépôts autorisés et en sandbox local. En cloud, seul `claude` est supporté (une règle `pi` sur une carte `agent:cloud` est rejetée).
+- **Harnais `codex` (et autres) non câblés.** Les skills `SKILL.md` sont portables vers pi, mais codex exige un prompt dédié (ses skills sont invoqués par nom, pas en `/slash`) et une normalisation de front-matter : c'est une limitation documentée, pas une panne silencieuse.
 - **Un seul dispatcher par board.** Deux instances sur le même tableau se disputeraient les cartes.
 - **Identité unique.** Avec une clé Linear personnelle ou un token GitHub personnel, tout apparaît au nom de son propriétaire ; les commentaires sont préfixés par `[agent:<rôle>]` et l'assignee GitHub est le propriétaire du token.

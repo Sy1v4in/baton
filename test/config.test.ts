@@ -131,3 +131,57 @@ describe("loadConfig with a GitHub board", () => {
     ).toThrow("GITHUB_PROJECT_NUMBER must be a positive integer");
   });
 });
+
+describe("loadConfig with a harness", () => {
+  it("defaults to the claude harness and forwards its model env", () => {
+    const config = loadConfig({ ...required, ANTHROPIC_API_KEY: "sk-ant-test" });
+
+    expect(config.dispatcher.rules[0]?.harness).toBe("claude");
+    expect(config.agentEnv).toEqual({ ANTHROPIC_API_KEY: "sk-ant-test" });
+  });
+
+  it("runs on pi when AGENT_HARNESS=pi, forwarding only pi's env keys", () => {
+    const config = loadConfig({
+      ...required,
+      AGENT_HARNESS: "pi",
+      ANTHROPIC_API_KEY: "sk-ant-test",
+      ANTHROPIC_BASE_URL: "https://gateway.example",
+    });
+
+    expect(config.dispatcher.rules[0]?.harness).toBe("pi");
+    expect(config.agentEnv).toEqual({
+      ANTHROPIC_API_KEY: "sk-ant-test",
+      ANTHROPIC_BASE_URL: "https://gateway.example",
+    });
+  });
+
+  it("ignores env vars of harnesses that are not wired at all", () => {
+    const config = loadConfig({ ...required, AGENT_HARNESS: "pi", OPENAI_API_KEY: "sk-openai-test" });
+
+    expect(config.agentEnv).toEqual({});
+  });
+
+  it("rejects env credentials belonging to a wired but unselected harness", () => {
+    expect(() =>
+      loadConfig({ ...required, AGENT_HARNESS: "pi", ANTHROPIC_DEFAULT_SONNET_MODEL: "sonnet" }),
+    ).toThrow(/AGENT_HARNESS=pi but environment has credentials for another harness: ANTHROPIC_DEFAULT_SONNET_MODEL/);
+  });
+
+  it("allows env keys shared between harnesses", () => {
+    expect(() => loadConfig({ ...required, AGENT_HARNESS: "pi", ANTHROPIC_API_KEY: "sk-ant-test" })).not.toThrow();
+  });
+
+  it("rejects an unknown AGENT_HARNESS value", () => {
+    expect(() => loadConfig({ ...required, AGENT_HARNESS: "codex" })).toThrow(
+      'AGENT_HARNESS must be one of "claude", "pi", got "codex"',
+    );
+  });
+
+  it("defaults AGENT_THINKING to off and validates the value", () => {
+    expect(loadConfig(required).thinking).toBe("off");
+    expect(loadConfig({ ...required, AGENT_THINKING: "low" }).thinking).toBe("low");
+    expect(() => loadConfig({ ...required, AGENT_THINKING: "extreme" })).toThrow(
+      "AGENT_THINKING must be one of off|minimal|low|medium|high|xhigh",
+    );
+  });
+});
