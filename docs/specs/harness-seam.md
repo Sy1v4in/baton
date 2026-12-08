@@ -70,6 +70,8 @@ node-config was considered and rejected: it is config-file-oriented, while board
 
 ### Env isolation and the leak check
 
+> Superseded by [ADR 0004](../adr/0004-model-access-is-explicit.md): model access is a named, harness-neutral `MODEL_GATEWAY` that each harness translates; no host env is forwarded, so per-harness `envKeys` and the leak check are gone.
+
 The model-access env is **per harness**: `config.agentEnv` is built from the *selected* harness's `envKeys` only. At startup, if an env var belonging to a **wired but unselected** harness is present (e.g. `ANTHROPIC_API_KEY` while `AGENT_HARNESS=pi`... when the key is not also in pi's set), the app **errors** rather than silently forwarding a credential that does not belong. Overlaps between harnesses (`ANTHROPIC_API_KEY` legitimately serves both claude and pi) are allowed; keys of harnesses not yet wired (`OPENAI_API_KEY` before codex exists) pass through unforwarded and unflaged.
 
 ### Skills staging is harness-aware
@@ -99,7 +101,9 @@ seeds?: "litellm";                       // which config seeds the harness needs
   sandbox — disposable per card — needs no runtime `pi install` and no npm registry access. The
   docker reference (`~/Workspaces/pi-litellm-sandbox/spec.yaml`) installs the same packages at
   sandbox create time; vendoring is the disposable-sandbox equivalent.
-- **Config seeds materialise credentials for packages that read the config dir, not env.**
+- **Config seeds materialise credentials for packages that read the config dir, not env.** (Since
+  [ADR 0004](../adr/0004-model-access-is-explicit.md) they come from `MODEL_GATEWAY=litellm` and `LITELLM_*` only; the
+  fallback on Claude's `ANTHROPIC_*` is gone.)
   `pi-provider-litellm` reads `models.json`/`settings.json`, so the runner writes them into the staged
   config dir from host-side config: `baseUrl` (defaults to the gateway `ANTHROPIC_BASE_URL`), the
   `x-litellm-api-key` header (from `LITELLM_*` or the Claude-style `ANTHROPIC_CUSTOM_HEADERS`), and
