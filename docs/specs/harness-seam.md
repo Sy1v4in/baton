@@ -1,6 +1,6 @@
 # RFC: run a card with a configurable agent harness
 
-Status: accepted (grilled with the user)
+Status: accepted (grilled with the user); the descriptor table is superseded by [ADR 0003](../adr/0003-harness-prepares-its-own-run.md)
 
 ## Problem Statement
 
@@ -19,6 +19,8 @@ An adjacent assumption to revisit: skills are staged into `CLAUDE_CONFIG_DIR/.cl
 Introduce a **harness seam**: a small typed descriptor, one per supported harness, that owns everything harness-specific. The runner and the config layer become consumers of this table instead of inlining Claude specifics.
 
 ### Harness descriptor
+
+> Superseded by [ADR 0003](../adr/0003-harness-prepares-its-own-run.md): each harness is now an adapter under `src/harnesses/<name>/` that prepares its own run; the runner no longer interprets a descriptor. The goals below (per-harness env keys, staging target, session capture) still hold.
 
 ```ts
 // src/harnesses.ts — the seam
@@ -75,6 +77,8 @@ The model-access env is **per harness**: `config.agentEnv` is built from the *se
 The pool content stays **shared** — `SKILL.md` prose and `name`/`description` front-matter are portable across claude / pi (codex needs a front-matter normalization pass, see Out of Scope). What changes per harness is the *target directory* and the *invocation contract*, not the files. The runner stages `skills/pool/<name>` into the descriptor's `skills.dir` inside a disposable config dir and sets `skills.configEnv` to point the harness at it; the same config dir is where the harness writes its transcripts, so the descriptor's `sessionStorage.dir`/`field` keep capture working (the exact generalisation of the Claude ENOENT fix).
 
 ### Extensions and config seeds per harness
+
+> Superseded in form by [ADR 0003](../adr/0003-harness-prepares-its-own-run.md): extensions and seeds are no longer descriptor fields but part of the pi adapter (`src/harnesses/pi/`), and `LITELLM_*` / `AGENT_THINKING` are parsed by it, not by `config.ts`. The behaviour described below is unchanged.
 
 Some harnesses need more than env and skills: pi has no built-in LiteLLM gateway support (its provider
 only reads env keys pi knows, never Claude's `ANTHROPIC_CUSTOM_HEADERS`) and no built-in subagents —
