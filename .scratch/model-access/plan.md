@@ -97,8 +97,9 @@ sont lus par `claude.fromEnv` et forwardés par le seul harnais claude.
   premier message d'erreur remonté comme le fait `config.ts`), `resolveAccess` qui exécute `LITELLM_BEARER_HELPER`
   sur l'hôte (le `bearerToken` actuel déplacé ici, avec son test).
 - Garde de migration : `MODEL_GATEWAY` absent fait échouer avec un renvoi vers `.env.example`, et les variables
-  propres à ce projet devenues obsolètes (`ANTHROPIC_AUTH_TOKEN_HELPER`, `LITELLM_HEADERS`) font échouer en nommant
-  leur remplaçante. Les `ANTHROPIC_*` génériques ne sont pas bloquées : le shell de l'hôte peut légitimement les
+  propres à ce projet devenues obsolètes (`ANTHROPIC_AUTH_TOKEN_HELPER`) font échouer en nommant
+  leur remplaçante. `LITELLM_HEADERS` n'est pas bloquée : pi-provider-litellm lit ce même nom, que le shell de
+  l'hôte exporte pour son propre pi (constaté au premier `start:pi`). Les `ANTHROPIC_*` génériques ne sont pas bloquées : le shell de l'hôte peut légitimement les
   porter pour son propre Claude Code, et rien ne les forwarde plus.
 
 Tests (`test/model-access.test.ts`) :
