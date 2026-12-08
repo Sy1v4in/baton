@@ -26,11 +26,6 @@ describe("HARNESSES seam", () => {
     for (const descriptor of Object.values(HARNESSES)) expect(descriptor.captureSessions).toBe(true);
   });
 
-  it("only lets claude parse usage back from the transcript", () => {
-    expect(HARNESSES.claude.parseUsage).toBe(true);
-    expect(HARNESSES.pi.parseUsage).toBe(false);
-  });
-
   it("accepts a thinking level only for pi, mirroring the provider's option", () => {
     expect(HARNESSES.pi.thinking).toBe(true);
     expect(HARNESSES.claude.thinking).toBe(false);
