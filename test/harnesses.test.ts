@@ -35,4 +35,12 @@ describe("HARNESSES seam", () => {
     expect(HARNESSES.pi.thinking).toBe(true);
     expect(HARNESSES.claude.thinking).toBe(false);
   });
+
+  it("stages vendored extensions and litellm seeds only for pi", () => {
+    expect(HARNESSES.claude.extensions).toBeUndefined();
+    expect(HARNESSES.claude.seeds).toBeUndefined();
+    expect(HARNESSES.pi.extensions).toMatchObject({ entries: ["pi-provider-litellm", "pi-subagents"] });
+    expect(HARNESSES.pi.extensions?.dir("/tmp/root")).toBe("/tmp/root/extensions");
+    expect(HARNESSES.pi.seeds).toBe("litellm");
+  });
 });

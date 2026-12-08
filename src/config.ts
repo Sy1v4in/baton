@@ -31,6 +31,15 @@ export type BoardConfig =
   | { kind: "linear"; linear: { apiKey: string; teamKey: string } }
   | { kind: "github"; github: { token: string; owner: string; repo: string; projectNumber: number; driverField: string } };
 
+/** The litellm provider wiring for harnesses with a litellm seed (pi). Host-side only: it is
+ *  materialised into the sandbox's models.json at staging time, never forwarded as env. */
+export type LiteLLMConfig = {
+  baseUrl: string;
+  /** The virtual key sent as the x-litellm-api-key header. */
+  apiKey?: string;
+  headers?: Record<string, string>;
+};
+
 export type AppConfig = {
   board: BoardConfig;
   repoPath: string;
@@ -41,6 +50,8 @@ export type AppConfig = {
   authTokenHelper?: string;
   /** Reasoning level passed to harnesses that accept one (pi). */
   thinking: z.infer<typeof thinkingSchema>;
+  /** litellm provider wiring, read from LITELLM_* (falling back on the gateway ANTHROPIC_*). */
+  litellm?: LiteLLMConfig;
   dispatcher: DispatcherConfig;
 };
 
@@ -118,6 +129,41 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   return { board: linearBoard(env), ...common(env, "linear", harness, thinking, agentEnv) };
 }
 
+function litellmConfig(env: NodeJS.ProcessEnv): LiteLLMConfig | undefined {
+  const baseUrl = env.LITELLM_BASE_URL ?? env.ANTHROPIC_BASE_URL;
+  if (!baseUrl) return undefined;
+  // The gateway header chain: explicit JSON, else the Claude-style header (x-litellm-api-key: Bearer …),
+  // else a bare virtual key. The sandbox seeds reuse whatever the claude path forwards today.
+  const headers =
+    (env.LITELLM_HEADERS ? parseJsonHeaders(env.LITELLM_HEADERS) : undefined) ??
+    (env.ANTHROPIC_CUSTOM_HEADERS ? parseCustomHeaders(env.ANTHROPIC_CUSTOM_HEADERS) : undefined) ??
+    (env.LITELLM_API_KEY ? { "x-litellm-api-key": env.LITELLM_API_KEY } : undefined);
+  const apiKey = env.LITELLM_API_KEY ?? Object.values(headers ?? {})[0];
+  return { baseUrl, apiKey, headers };
+}
+
+function parseJsonHeaders(raw: string): Record<string, string> | undefined {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object") return parsed as Record<string, string>;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+/** Claude Code's custom headers: space-separated `Name: value` pairs, values may contain spaces. */
+function parseCustomHeaders(raw: string): Record<string, string> | undefined {
+  const headers: Record<string, string> = {};
+  const pair = /([A-Za-z0-9-]+)\s*:\s*([^:]*?)(?=\s+[A-Za-z0-9-]+\s*:|$)/g;
+  let match: RegExpExecArray | null;
+  while ((match = pair.exec(raw)) !== null) {
+    const value = match[2]!.trim();
+    if (value) headers[match[1]!] = value;
+  }
+  return Object.keys(headers).length > 0 ? headers : undefined;
+}
+
 function linearBoard(env: NodeJS.ProcessEnv): BoardConfig {
   return { kind: "linear", linear: { apiKey: env.LINEAR_API_KEY as string, teamKey: env.LINEAR_TEAM_KEY ?? "MEN" } };
 }
@@ -129,6 +175,7 @@ function common(env: NodeJS.ProcessEnv, kind: "linear" | "github", harness: Harn
     agentEnv,
     authTokenHelper: env.ANTHROPIC_AUTH_TOKEN_HELPER || undefined,
     thinking,
+    litellm: litellmConfig(env),
     dispatcher: {
       rules: defaultRules(kind, env.AGENT_MODEL ?? "sonnet", harness),
       label: env.AGENT_LABEL ?? (kind === "github" ? "ready-for-agent" : "agent"),

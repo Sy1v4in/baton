@@ -5,8 +5,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
 import { z } from "zod";
-import { thinkingSchema } from "./config.ts";
+import { type LiteLLMConfig, thinkingSchema } from "./config.ts";
+import { defaultExtensionsPath, stageExtensions } from "./extensions.ts";
 import { HARNESSES, type HarnessDescriptor } from "./harnesses.ts";
+import { litellmSeedFiles, writeSeeds } from "./seeds.ts";
 import type { AgentJob, AgentOutcome, AgentRunner } from "./dispatcher.ts";
 import type { Rule, SandboxTarget } from "./rules.ts";
 import { defaultSkillsPath, loadManifest, stageSkills, type SandboxExtras } from "./skills.ts";
@@ -58,9 +60,13 @@ export type SandcastleRunnerOptions = {
   authTokenHelper?: string;
   /** Reasoning level for harnesses that accept one (pi); ignored by claude. */
   thinking?: z.infer<typeof thinkingSchema>;
+  /** litellm provider wiring, materialised into the sandbox's config seeds for pi runs. */
+  litellm?: LiteLLMConfig;
   sandboxes: SandboxFactories;
   /** Root of the vendored skills pool and role manifests. Resolved relative to the package by default. */
   skillsPath?: string;
+  /** Root of the vendored extension packages. Resolved relative to the package by default. */
+  extensionsPath?: string;
 };
 
 /** Runs one card in a Sandcastle sandbox. The agent never sees board credentials: it only reports back. */
@@ -77,13 +83,12 @@ export class SandcastleRunner implements AgentRunner {
     }
     const branch = branchFor(card.key);
     const harness = HARNESSES[rule.harness];
-    const { extras, stagingDir } = await this.prepareSkills(rule, harness);
+    // Fetched first: the seed for pi's litellm provider needs the same fresh bearer the agent uses.
+    const token = this.options.authTokenHelper ? await bearerToken(this.options.authTokenHelper) : undefined;
+    const { extras, stagingDir } = await this.prepareSkills(rule, harness, token);
     const sandbox = await this.options.sandboxes[target](extras);
     const agentEnv = { ...this.options.agentEnv, ...sandbox.agentEnv };
-    if (this.options.authTokenHelper) {
-      const token = await bearerToken(this.options.authTokenHelper);
-      if (token) agentEnv.ANTHROPIC_AUTH_TOKEN = token;
-    }
+    if (token) agentEnv.ANTHROPIC_AUTH_TOKEN = token;
     const options: Record<string, unknown> = { env: agentEnv, captureSessions: harness.captureSessions };
     const configDir = agentEnv[harness.skills.configEnv];
     if (configDir) {
@@ -120,17 +125,29 @@ export class SandcastleRunner implements AgentRunner {
     }
   }
 
-  /** Stages the rule's role manifest skills into a disposable config home the sandbox mounts read-write. */
+  /** Stages the rule's role skills, the harness's extensions and its config seeds into a disposable
+   *  config home the sandbox mounts read-write. */
   private async prepareSkills(
     rule: Rule,
     harness: HarnessDescriptor,
+    token: string | undefined,
   ): Promise<{ extras: SandboxExtras; stagingDir: string | null }> {
     const skillsPath = this.options.skillsPath ?? defaultSkillsPath();
     const names = await loadManifest(skillsPath, rule.role);
-    if (names.length === 0) return { extras: { mounts: [], env: {} }, stagingDir: null };
+    if (names.length === 0 && !harness.extensions && harness.seeds !== "litellm") {
+      return { extras: { mounts: [], env: {} }, stagingDir: null };
+    }
     const root = await realpath(await mkdtemp(join(tmpdir(), "kanban-skills-")));
     const configDir = harness.skills.configDir(root);
     await stageSkills(join(skillsPath, "pool"), names, harness.skills.skillsDir(configDir));
+    if (harness.extensions) {
+      const extensionsPath = this.options.extensionsPath ?? defaultExtensionsPath();
+      await stageExtensions(join(extensionsPath, "pool"), [...harness.extensions.entries], harness.extensions.dir(configDir));
+    }
+    if (harness.seeds === "litellm" && this.options.litellm) {
+      const litellm = this.options.litellm;
+      await writeSeeds(configDir, litellmSeedFiles({ baseUrl: litellm.baseUrl, apiKey: token, headers: litellm.headers }, rule.model));
+    }
     return {
       extras: {
         mounts: [{ hostPath: root, sandboxPath: root }],

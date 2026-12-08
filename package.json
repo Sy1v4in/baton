@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env src/main.ts",
+    "start:pi": "node --env-file-if-exists=.env --env-file-if-exists=.env.pi src/main.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

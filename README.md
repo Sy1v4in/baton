@@ -47,7 +47,7 @@ La condition « non-propriété » s'applique à GitHub : la carte n'a ni assign
 
 ## Harness et accès au modèle
 
-Le harnais d'agent est configurable via `AGENT_HARNESS` (défaut `claude`), par règle via le champ `Rule.harness`. En plus de Claude Code, le seam fournit `pi` (mêmes skills `SKILL.md` et même jeu de variables anthropic-compatible, reasoning via `AGENT_THINKING`). Les variables d'environnement du harnais sélectionné sont forwardées telles quelles dans la sandbox (voir `.env.example`) ; une clé appartenant à un harnais câblé mais non sélectionné fait échouer le démarrage plutôt que de fuir dans un run. La capture de session et le staging des skills sont paramétrés par harnais (voir `docs/specs/harness-seam.md`).
+Le harnais d'agent est configurable via `AGENT_HARNESS` (défaut `claude`), par règle via le champ `Rule.harness`. En plus de Claude Code, le seam fournit `pi` (mêmes skills `SKILL.md`, variables anthropic-compatible **ou** `OPENROUTER_API_KEY`, reasoning via `AGENT_THINKING`). Les variables d'environnement du harnais sélectionné sont forwardées telles quelles dans la sandbox (voir `.env.example`) ; une clé appartenant à un harnais câblé mais non sélectionné fait échouer le démarrage plutôt que de fuir dans un run. La capture de session et le staging des skills sont paramétrés par harnais (voir `docs/specs/harness-seam.md`).
 
 Côté Claude Code : tout jeu de variables Claude Code fonctionne — une clé Anthropic (`ANTHROPIC_API_KEY`), OpenRouter (`ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY`), ou un LiteLLM gateway (`ANTHROPIC_BASE_URL` + `ANTHROPIC_CUSTOM_HEADERS`). Un `managed-settings.json` système peut imposer un `apiKeyHelper` via un chemin relatif à `$HOME` : dans la sandbox ce script n'existe pas, mais dès qu'au moins un credential env est fourni, Claude Code n'invoque plus le helper. Pour un accès par bearer court (gateway derrière un IAP), définissez `ANTHROPIC_AUTH_TOKEN_HELPER` : la commande est exécutée sur l'hôte (qui a gcloud et les droits) avant chaque run, et son stdout devient `ANTHROPIC_AUTH_TOKEN` dans la sandbox.
 
@@ -56,7 +56,8 @@ Côté Claude Code : tout jeu de variables Claude Code fonctionne — une clé A
 ```bash
 npm install
 cp .env.example .env   # BOARD, LINEAR_* ou GITHUB_*, REPO_PATH
-npm start
+npm start              # harnais par défaut (claude)
+npm run start:pi       # passe AGENT_HARNESS=pi via un .env.pi optionnel superposé à .env
 ```
 
 `REPO_PATH` est un checkout local du dépôt dont les issues sont sur le board : chaque carte y reçoit son worktree et sa branche `agent/<clé-carte>`, dans `.sandcastle/`. Le label d'activation doit exister sur le board, sinon le dispatcher ne voit aucune carte — le comportement sûr. Pour un dépôt en bare repo + worktrees, ajoutez `.sandcastle/` à `.bare/info/exclude`.
@@ -64,6 +65,8 @@ npm start
 ## Skills des agents
 
 Les skills montés dans la sandbox sont **vendus dans ce repo**, pas copiés depuis le poste : une copie canonique par skill sous `skills/pool/<name>/`, et un manifest par rôle d'agent (`skills/<role>.json`) qui liste exactement les skills que la sandbox expose. Le rôle `builder` est actif ; `griller` et `reviewer` sont prêts (manifests et pool) mais sans règle de dispatch encore.
+
+Le harnais `pi` embarque en plus ses **extensions vendues** (`extensions/pool/`) — le provider LiteLLM et les sous-agents — posées dans `<configDir>/extensions/`, et ses **seeds de config** (`models.json`/`settings.json`) rédigés sur l'hôte depuis `LITELLM_*` (ou les vars gateway claude) + le bearer IAP frais par run : pi lit son config dir, pas l'env, pour ce provider (détails dans `docs/specs/harness-seam.md`).
 
 Les skills proviennent de l'écosystème [ask-matt](https://github.com/mattpocock) de Matt Pocock, adaptés ici pour être **neutres tracker** (le claim, le push et l'ouverture de la PR restent à l'hôte — ADR 0001 —, l'agent rend la branche finale à publier) et **invocables par le modèle** (drapeau `disable-model-invocation` retiré : dans la sandbox, c'est le prompt délégué qui ordonne l'invocation). Attribution : ce contenu est dérivé des skills ask-matt.
 
