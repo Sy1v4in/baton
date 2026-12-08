@@ -1,7 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { DispatcherConfig, Rule } from "./rules.ts";
-import { HARNESSES, type HarnessName } from "./harnesses.ts";
+import { HARNESSES } from "./harnesses.ts";
+import type { HarnessName } from "./harnesses/harness.ts";
 
 const promptPath = (name: string) => fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
 

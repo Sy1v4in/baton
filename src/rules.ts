@@ -1,4 +1,4 @@
-import type { HarnessName } from "./harnesses.ts";
+import type { HarnessName } from "./harnesses/harness.ts";
 
 export type SandboxTarget = "local" | "cloud";
 

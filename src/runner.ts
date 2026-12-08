@@ -11,7 +11,8 @@ import { HARNESSES, type HarnessDescriptor } from "./harnesses.ts";
 import { litellmSeedFiles, writeSeeds } from "./seeds.ts";
 import type { AgentJob, AgentOutcome, AgentRunner } from "./dispatcher.ts";
 import type { Rule, SandboxTarget } from "./rules.ts";
-import { defaultSkillsPath, loadManifest, stageSkills, type SandboxExtras } from "./skills.ts";
+import type { SandboxExtras } from "./harnesses/harness.ts";
+import { defaultSkillsPath, loadManifest, stageSkills } from "./skills.ts";
 
 const agentResultSchema = z.object({
   status: z.enum(["done", "blocked"]),
