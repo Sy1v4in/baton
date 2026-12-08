@@ -5,10 +5,11 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
 import { z } from "zod";
-import { type LiteLLMConfig, thinkingSchema } from "./config.ts";
+import { thinkingSchema } from "./harnesses/pi/index.ts";
+import { type LiteLLMConfig, litellmSeedFiles } from "./harnesses/pi/litellm.ts";
+import { writeFiles } from "./harnesses/staging.ts";
 import { defaultExtensionsPath, stageExtensions } from "./extensions.ts";
 import { HARNESSES, type HarnessDescriptor } from "./harnesses.ts";
-import { litellmSeedFiles, writeSeeds } from "./seeds.ts";
 import type { AgentJob, AgentOutcome, AgentRunner } from "./dispatcher.ts";
 import type { Rule, SandboxTarget } from "./rules.ts";
 import type { SandboxExtras } from "./harnesses/harness.ts";
@@ -147,7 +148,7 @@ export class SandcastleRunner implements AgentRunner {
     }
     if (harness.seeds === "litellm" && this.options.litellm) {
       const litellm = this.options.litellm;
-      await writeSeeds(configDir, litellmSeedFiles({ baseUrl: litellm.baseUrl, apiKey: token, headers: litellm.headers }, rule.model));
+      await writeFiles(configDir, litellmSeedFiles(litellm, rule.model, token));
     }
     return {
       extras: {

@@ -2,6 +2,7 @@ import type { AgentProvider } from "@ai-hero/sandcastle";
 import { claudeCode, pi } from "@ai-hero/sandcastle";
 import type { HarnessName } from "./harnesses/harness.ts";
 import { CLAUDE_ENV_KEYS } from "./harnesses/claude/index.ts";
+import { PI_ENV_KEYS } from "./harnesses/pi/index.ts";
 
 export type HarnessStatus = "active" | "documented-limitation";
 
@@ -38,19 +39,6 @@ export type HarnessDescriptor = {
   seeds?: "litellm";
   status: HarnessStatus;
 };
-
-/**
- * pi reads provider credentials from env vars per provider: the anthropic-compatible set (without
- * Claude's macros) plus OpenRouter, whose key is the env-only credential available here. Note the
- * leak check: a key wired here but absent from the selected harness fails startup, by design.
- */
-const PI_ENV_KEYS = [
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_BASE_URL",
-  "ANTHROPIC_CUSTOM_HEADERS",
-  "OPENROUTER_API_KEY",
-] as const;
 
 /** The seam, checked against the descriptor: cross-harness leakage (wrong envKeys, wrong session
  *  field) is a type error, and every consumer sees the same HarnessDescriptor shape. */
