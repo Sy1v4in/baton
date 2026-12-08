@@ -1,6 +1,6 @@
 # Plan de refactor : l'accès au modèle devient explicite et neutre vis-à-vis du harnais
 
-Statut : validé, en cours (branche `refactor/model-access`, partie de `master` après le refactor harness-prepare)
+Statut : commits 1 à 6 faits (branche `refactor/model-access`) ; vérification manuelle (7) à faire par l'opérateur
 
 ## Problème
 
