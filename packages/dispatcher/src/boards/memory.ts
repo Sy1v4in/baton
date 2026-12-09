@@ -30,13 +30,14 @@ export class InMemoryBoard implements Board {
 
   /** Judges the label gate only: an in-memory card has no ownership markers and names its own repository. */
   async listCards(query: CardQuery): Promise<CardListing> {
-    const listing: CardListing = { cards: [], ignored: [] };
+    const listing: CardListing = { cards: [], ignored: [], departed: [] };
     for (const stored of this.cards.values()) {
-      const trigger = query.triggerStates.includes(stored.state);
-      if (!trigger && !query.claimStates.includes(stored.state)) continue;
       const card = { ...stored, labels: [...stored.labels] };
-      if (query.label === undefined || card.labels.includes(query.label)) listing.cards.push(card);
+      const trigger = query.triggerStates.includes(card.state);
+      const watched = trigger || query.claimStates.includes(card.state);
+      if (watched && (query.label === undefined || card.labels.includes(query.label))) listing.cards.push(card);
       else if (trigger) listing.ignored.push({ ...card, reason: "no label gate" });
+      else if (query.running?.includes(card.id)) listing.departed.push(card);
     }
     return listing;
   }

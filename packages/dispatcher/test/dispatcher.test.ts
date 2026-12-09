@@ -109,11 +109,12 @@ class ClaimBoard extends InMemoryBoard {
 /** Like the GitHub adapter, reports a trigger-state card that kept its claim's `Driver` as ignored. */
 class OwnershipBoard extends ClaimBoard {
   override async listCards(query: CardQuery): Promise<CardListing> {
-    const { cards, ignored } = await super.listCards(query);
+    const { cards, ignored, departed } = await super.listCards(query);
     const driven = (card: Card) => query.triggerStates.includes(card.state) && this.claims.some((claim) => claim.cardId === card.id);
     return {
       cards: cards.filter((card) => !driven(card)),
       ignored: [...ignored, ...cards.filter(driven).map((card) => ({ ...card, reason: "Driver present" as const }))],
+      departed,
     };
   }
 }
@@ -290,7 +291,36 @@ describe("Dispatcher", () => {
 
     expect(runner.runFor("1").signal.aborted).toBe(true);
     expect(board.card("1").state).toBe("Backlog");
-    expect(board.comments.at(-1)?.markdown).toBe("Agent stopped: card was moved to a state the dispatcher does not watch.");
+    expect(board.comments.at(-1)?.markdown).toBe('Agent stopped: card was moved to "Backlog".');
+  });
+
+  it("stops the agent when a human removes the label gate, saying so rather than that the card moved", async () => {
+    const { board, runner, dispatcher } = setup([card("1")]);
+    await dispatcher.tick();
+
+    board.add({ ...board.card("1"), labels: [] });
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    expect(runner.runFor("1").signal.aborted).toBe(true);
+    expect(board.card("1").state).toBe("In Progress");
+    expect(board.comments.at(-1)?.markdown).toBe('Agent stopped: card in "In Progress" no longer carries the label gate "agent".');
+  });
+
+  it("says plainly the card left the dispatcher's states when the board can no longer find it", async () => {
+    class ForgetfulBoard extends InMemoryBoard {
+      override async listCards(query: CardQuery): Promise<CardListing> {
+        return { ...(await super.listCards(query)), departed: [] };
+      }
+    }
+    const { board, dispatcher } = setup([], config(), { board: new ForgetfulBoard(STATES, [card("1")]) });
+    await dispatcher.tick();
+
+    await board.moveCard("1", "Done");
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    expect(board.comments.at(-1)?.markdown).toBe("Agent stopped: card left the states the dispatcher watches.");
   });
 
   it("names the watched state a running card was moved to, and why the board ignores it there", async () => {
@@ -553,7 +583,7 @@ describe("Dispatcher records", () => {
 
     expect((await reader.readRun("acme/menu/MEN-1/1"))?.run).toMatchObject({
       outcome: "stopped",
-      summary: "Agent stopped: card was moved to a state the dispatcher does not watch",
+      summary: 'Agent stopped: card was moved to "Backlog"',
     });
   });
 
@@ -686,7 +716,7 @@ describe("Dispatcher records", () => {
     await dispatcher.idle();
 
     expect((await timelineOf(reader)).slice(2)).toEqual([
-      "dispatcher cancel: Agent stopped: card was moved to a state the dispatcher does not watch",
+      'dispatcher cancel: Agent stopped: card was moved to "Backlog"',
       'dispatcher comment: Posted "Agent stopped"',
     ]);
   });

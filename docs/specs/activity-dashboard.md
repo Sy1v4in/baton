@@ -104,7 +104,7 @@ The home page is a control room: one panel per board with the dispatcher's liven
 - `listCards` no longer drops non-dispatchable cards silently. For trigger states it also returns the **ignored cards** with the condition they miss: no label gate, assignee present, `Driver` present, or unwatched repository. Claim states keep returning only label-gated cards, as today.
 - The dispatcher adds the dispatcher-level verdicts: `running`, `waiting` (no free slot, base fetch failing), and the ignored reason "sandbox target not supported by the rule's harness". That last check moves before the claim: such a card is no longer claimed and then blocked.
 - The GitHub adapter already reads every item of the project each tick and computes the reasons client-side. The Linear adapter adds one query for trigger-state cards without the label.
-- The cancel message for a card that left its claim state names the state it moved to and, when the board reports it as ignored, the reason.
+- The cancel message for a card that left its claim state names the state it moved to and, when the board reports it as ignored, the reason. To know where a card went, the dispatcher passes the ids of its running cards to `listCards` (`running`), and the board returns the ones that no longer qualify wherever they are (`departed`): moved to a state the dispatcher does not watch, or stripped of the label gate in their claim state (then the message names the missing label gate). A card the board no longer finds is said to have left the states the dispatcher watches.
 
 ### Dispatcher records layout
 
