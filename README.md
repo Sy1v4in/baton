@@ -70,9 +70,20 @@ npm run start:pi       # passe AGENT_HARNESS=pi via un .env.pi optionnel superpo
 
 ### Dispatcher records
 
-Le dispatcher enregistre chaque run sur disque, sous `RECORDS_DIR` (défaut : `$XDG_DATA_HOME/kanban-agents`, sinon `~/.local/share/kanban-agents`) : hors de tout dépôt, pour qu'un `git clean` ou un nouveau clone n'efface pas l'historique. Chaque run a son répertoire `runs/<owner>/<repo>/<clé-carte>/<n>/` avec ses métadonnées et sa timeline (claim, commentaires, annulation, publication, résultat, déplacements). Le dashboard lira ces fichiers (ADR 0006) ; seul le package `packages/dispatcher-records/` (schémas, writer, reader) connaît leur format. Un échec d'écriture des records est journalisé et ne perd jamais le run.
+Le dispatcher enregistre chaque run sur disque, sous `RECORDS_DIR` (défaut : `$XDG_DATA_HOME/kanban-agents`, sinon `~/.local/share/kanban-agents`) : hors de tout dépôt, pour qu'un `git clean` ou un nouveau clone n'efface pas l'historique. Chaque run a son répertoire `runs/<owner>/<repo>/<clé-carte>/<n>/` avec ses métadonnées et sa timeline (claim, commentaires, annulation, publication, résultat, déplacements). Le dashboard lit ces fichiers (ADR 0006) ; seul le package `packages/dispatcher-records/` (schémas, writer, reader) connaît leur format. Un échec d'écriture des records est journalisé et ne perd jamais le run.
 
 `DASHBOARD_URL` (optionnel, par ex. `http://localhost:4300`) active les liens : « Run started » et chaque commentaire suivant sur le run (résultat, arrêt, échec, échec de publication) se terminent par un lien vers `<DASHBOARD_URL>/runs/<id du run>`. Sans elle, aucun lien n'est posté, pour qu'une carte ne porte jamais de lien mort.
+
+### Dashboard
+
+Le dashboard (`packages/dashboard/`) est un processus séparé, en lecture seule, qui sert une SPA et une API JSON à partir des seuls dispatcher records (ADR 0006) : il continue de montrer les runs enregistrés quand le dispatcher est arrêté. Il écoute uniquement sur `127.0.0.1`, sur `DASHBOARD_PORT` (défaut 4300), et refuse toute requête dont le header `Host` n'est pas `127.0.0.1:<port>` ou `localhost:<port>` (protection contre le DNS rebinding). Il lit le même `RECORDS_DIR` que le dispatcher, depuis le `.env` de la racine.
+
+```bash
+npm run dashboard   # build la SPA puis démarre le serveur : http://127.0.0.1:4300
+npm run dev         # dispatcher + serveur du dashboard + serveur Vite (http://127.0.0.1:4301, qui proxifie /api vers le serveur)
+```
+
+La page d'un run, `/runs/<id du run>`, est celle que vise le lien posté sur la carte : en-tête (carte, dépôt, rôle, harnais, modèle, sandbox, début, fin, durée, résultat, branche, commits, PR, résumé) puis la timeline, telle qu'enregistrée au chargement de la page. Pour que les liens des cartes ouvrent le dashboard, `DASHBOARD_URL` doit viser le même port (`http://localhost:4300`) ; en `npm run dev`, la SPA du port 4300 n'est servie qu'après un `npm run build`, sinon ouvrez le port 4301. Dans `npm run dev`, un dispatcher qui s'arrête (configuration manquante par exemple) laisse tourner les deux autres processus.
 
 ## Skills des agents
 
@@ -84,12 +95,15 @@ Les skills proviennent de l'écosystème [ask-matt](https://github.com/mattpococ
 
 ## Développement
 
-Le dépôt est un workspace npm : le dispatcher (code, tests, prompts, skills et extensions) vit dans `packages/dispatcher/`, le contrat des dispatcher records (schémas zod, writer, reader) dans `packages/dispatcher-records/`. Les commandes se lancent depuis la racine, où restent `.env` et `.env.pi` ; `npm test` et `npm run typecheck` délèguent à chaque package.
+Le dépôt est un workspace npm : le dispatcher (code, tests, prompts, skills et extensions) vit dans `packages/dispatcher/`, le contrat des dispatcher records (schémas zod, writer, reader) dans `packages/dispatcher-records/`, le dashboard (serveur Node sans framework, SPA React 19 + Tailwind v4 + shadcn/ui buildée par Vite) dans `packages/dashboard/`. Les commandes se lancent depuis la racine, où restent `.env` et `.env.pi` ; `npm test`, `npm run typecheck` et `npm run build` délèguent à chaque package.
 
 ```bash
-npm test         # vitest
+npm test          # vitest
 npm run typecheck
+npm run build     # la SPA du dashboard, dans packages/dashboard/dist/
 ```
+
+Les composants shadcn/ui s'ajoutent avec sa CLI, depuis le package : `cd packages/dashboard && npx shadcn add <composant>`.
 
 ## Limites connues
 
