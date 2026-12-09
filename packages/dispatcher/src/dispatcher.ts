@@ -3,10 +3,10 @@ import type { Board, Card } from "./board.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
 
 /**
- * Where a running agent's activity goes: its run's timeline (agent events), the values to redact from it, and
- * the file Sandcastle logs to, inside the run's directory.
+ * Where a running agent's activity goes: its run's timeline (agent events), the values to redact from it, and,
+ * inside the run's directory, the file Sandcastle logs to and the directory its transcript is captured into.
  */
-export type RunSink = Pick<RunHandle, "append" | "addSecrets" | "sandcastleLog">;
+export type RunSink = Pick<RunHandle, "append" | "addSecrets" | "sandcastleLog" | "transcriptDir">;
 
 export type AgentJob = {
   card: Card;

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { RecordsReader, RecordsWriter } from "@kanban-agents/dispatcher-records";
@@ -681,6 +681,22 @@ describe("Dispatcher records", () => {
 
     expect((await timelineOf(reader, "acme/menu/MEN-1/1")).at(-1)).toBe("agent raw: Bearer [redacted], attempt 1");
     expect((await timelineOf(reader, "acme/menu/MEN-2/1")).at(-1)).toBe("agent raw: iap-bearer-for-run-1");
+  });
+
+  it("keeps the run's transcript once the run is over, with no injected secret in it", async () => {
+    const { runner, reader, dispatcher } = setup([card("1")], config(), { secrets: ["sk-ant-api03-secret"] });
+    await dispatcher.tick();
+    const sink = runner.runFor("1").job.run!;
+    sink.addSecrets(["iap-bearer-for-run-1"]);
+    // What the harness's session store captures at the end of the agent's session.
+    mkdirSync(join(sink.transcriptDir, "-repo"), { recursive: true });
+    writeFileSync(join(sink.transcriptDir, "-repo", "0b1c.jsonl"), '{"env":"sk-ant-api03-secret iap-bearer-for-run-1"}\n');
+
+    expect((await reader.readTranscript("acme/menu/MEN-1/1"))?.transcript).toBeNull();
+    runner.runFor("1").finish(outcome("done", "Added the endpoint."));
+    await dispatcher.idle();
+
+    expect((await reader.readTranscript("acme/menu/MEN-1/1"))?.transcript).toBe('{"env":"[redacted] [redacted]"}\n');
   });
 
   it("runs the agent and reports on the card when the records cannot be written", async () => {

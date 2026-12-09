@@ -52,7 +52,7 @@ export function createPiHarness({
     name: "pi",
     // The cloud template ships Claude Code only.
     sandboxes: ["local"],
-    async prepare({ rule, skills }) {
+    async prepare({ rule, skills, transcriptDir }) {
       const resolved = await resolveAccess(access);
       const reach = piAccess(resolved, rule.model);
       const home = await stageConfigHome(async (root) => {
@@ -69,11 +69,15 @@ export function createPiHarness({
           const agentEnv = { ...sandboxEnv, ...reach.env };
           // pi writes sessions under <agentDir>/sessions; point the capture there when the home was exported.
           const configDir = agentEnv[CONFIG_ENV];
+          const sessionStorage = {
+            ...(configDir ? { sandboxSessionsDir: join(configDir, "sessions") } : {}),
+            ...(transcriptDir ? { hostSessionsDir: transcriptDir } : {}),
+          };
           return provider(reach.model, {
             env: agentEnv,
             captureSessions: true,
             thinking: settings.thinking,
-            ...(configDir ? { sessionStorage: { sandboxSessionsDir: join(configDir, "sessions") } } : {}),
+            ...(Object.keys(sessionStorage).length > 0 ? { sessionStorage } : {}),
           });
         },
         dispose: () => home.dispose(),

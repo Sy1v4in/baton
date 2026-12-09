@@ -77,6 +77,18 @@ describe("pi harness", () => {
     await run.dispose();
   });
 
+  it("captures the session into the run's transcript directory rather than the operator's pi home", async () => {
+    const transcriptDir = "/records/runs/acme/menu/MEN-1/1/transcript";
+    const pi = createPiHarness({ access: { gateway: "openrouter", apiKey: "sk-or" }, extensionsPool: await fixturePool(["pi-provider-litellm", "pi-subagents"]) });
+
+    const run = await pi.prepare({ rule: piRule, skills: { pool: await fixturePool([]), names: [] }, transcriptDir });
+    const agent = run.agent({ ...run.env });
+
+    // Before capture, pi's store names the directory the run's session will be written to.
+    expect(agent.sessionStorage?.hostSessionFilePath("/repo", "0b1c")).toBe(join(transcriptDir, "--repo--"));
+    await run.dispose();
+  });
+
   it("fails on an extension the pool does not have", async () => {
     const skillsPool = await fixturePool([]);
     const pi = createPiHarness({ access: litellm, extensionsPool: await fixturePool(["pi-subagents"]) });

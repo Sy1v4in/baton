@@ -29,7 +29,7 @@ export function createClaudeHarness({ access, settings = { modelAliases: {} }, p
   return {
     name: "claude",
     sandboxes: ["local", "cloud"],
-    async prepare({ rule, skills }) {
+    async prepare({ rule, skills, transcriptDir }) {
       const resolved = await resolveAccess(access);
       const reach = claudeAccessEnv(resolved);
       // Without skills there is nothing to stage: Claude keeps its default home inside the sandbox.
@@ -49,10 +49,14 @@ export function createClaudeHarness({ access, settings = { modelAliases: {} }, p
           // fails to find the session file (ENOENT). The cloud sandbox drops the host-path env, so the
           // override only applies when the sandbox actually exported the config home.
           const configDir = agentEnv[CONFIG_ENV];
+          const sessionStorage = {
+            ...(configDir ? { sandboxProjectsDir: join(configDir, "projects") } : {}),
+            ...(transcriptDir ? { hostProjectsDir: transcriptDir } : {}),
+          };
           return provider(rule.model, {
             env: agentEnv,
             captureSessions: true,
-            ...(configDir ? { sessionStorage: { sandboxProjectsDir: join(configDir, "projects") } } : {}),
+            ...(Object.keys(sessionStorage).length > 0 ? { sessionStorage } : {}),
           });
         },
         dispose: async () => home?.dispose(),
