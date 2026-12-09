@@ -894,6 +894,35 @@ describe("Dispatcher status", () => {
     );
   });
 
+  it("gives a card whose claim the board refused the reason it waits, and starts it once the board accepts", async () => {
+    class RefusingBoard extends InMemoryBoard {
+      refusal?: Error = new Error("Linear API error (HTTP 503): service unavailable\nretry later");
+      override async moveCard(cardId: string, state: string): Promise<void> {
+        if (this.refusal) throw this.refusal;
+        return super.moveCard(cardId, state);
+      }
+    }
+    const board = new RefusingBoard(STATES, [card("1")]);
+    const { reader, dispatcher } = setup([], config(), { board });
+
+    await dispatcher.tick();
+
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toEqual([
+      {
+        repository: "acme/menu",
+        cardKey: "MEN-1",
+        title: "Card 1",
+        verdict: "waiting",
+        reason: "claim failed: Linear API error (HTTP 503): service unavailable",
+      },
+    ]);
+
+    board.refusal = undefined;
+    await dispatcher.tick();
+
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toMatchObject([{ cardKey: "MEN-1", verdict: "running" }]);
+  });
+
   it("does not report a running card as ignored while its agent is being stopped", async () => {
     const { board, reader, dispatcher } = setup([], config(), { board: new OwnershipBoard(STATES, [card("1")]) });
     await dispatcher.tick();
