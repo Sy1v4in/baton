@@ -89,6 +89,17 @@ describe("claude harness", () => {
     await run.dispose();
   });
 
+  it("captures the session into the run's transcript directory rather than the operator's Claude Code home", async () => {
+    const pool = await fixturePool(["a"]);
+    const transcriptDir = "/records/runs/acme/menu/MEN-1/1/transcript";
+
+    const run = await createClaudeHarness({ access }).prepare({ rule, skills: { pool, names: ["a"] }, transcriptDir });
+    const agent = run.agent({ ...run.env });
+
+    expect(agent.sessionStorage?.hostSessionFilePath("/repo", "0b1c")).toBe(join(transcriptDir, "-repo", "0b1c.jsonl"));
+    await run.dispose();
+  });
+
   it("fails on a skill the pool does not have", async () => {
     const pool = await fixturePool(["a"]);
 

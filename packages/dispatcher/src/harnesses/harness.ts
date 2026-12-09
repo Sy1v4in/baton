@@ -14,6 +14,11 @@ export type HarnessJob = {
   rule: Rule;
   /** The role's allowlisted skills and the pool they are copied from. */
   skills: { pool: string; names: string[] };
+  /**
+   * The host directory the harness's session store captures the run's transcript into, instead of the
+   * operator's own harness home. Absent when the run is not recorded: the store keeps its default then.
+   */
+  transcriptDir?: string;
 };
 
 /**

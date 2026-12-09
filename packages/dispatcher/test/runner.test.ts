@@ -264,6 +264,24 @@ describe("SandcastleRunner and the run's records", () => {
     expect(logging.type === "file" && dirname(logging.path)).toBe(run.dir);
   });
 
+  it("has the harness capture the transcript into the run's directory", async () => {
+    const { run } = await openRun();
+    const wired = await harnessed();
+
+    await wired.runner.run({ card, rule, target: "local", run }, new AbortController().signal);
+
+    expect(wired.jobs[0]?.transcriptDir).toBe(run.transcriptDir);
+    expect(dirname(run.transcriptDir)).toBe(run.dir);
+  });
+
+  it("leaves the harness's session store alone for a run that is not recorded", async () => {
+    const wired = await harnessed();
+
+    await wired.runner.run({ card, rule, target: "local" }, new AbortController().signal);
+
+    expect(wired.jobs[0]).not.toHaveProperty("transcriptDir");
+  });
+
   it("keeps the agent's events of a crashed run", async () => {
     const { run, reader } = await openRun();
     const wired = await harnessed({ failRun: true, stream: [{ type: "text", message: "Giving up.", iteration: 1, timestamp: at }] });
