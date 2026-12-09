@@ -32,7 +32,7 @@ describe("promptFor", () => {
   });
 });
 
-const card: Card = { id: "1", key: "MEN-7", title: "Do it", description: "", state: "Ready", labels: [] };
+const card: Card = { id: "1", key: "MEN-7", repository: "acme/menu", title: "Do it", description: "", state: "Ready", labels: [] };
 const scratch: string[] = [];
 
 afterEach(async () => {

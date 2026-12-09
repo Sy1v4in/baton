@@ -42,6 +42,8 @@ export type LinearBoardOptions = {
   /** A personal API key: every write appears as its owner, so comments carry the agent role in their body. */
   apiKey: string;
   teamKey: string;
+  /** The `owner/repo` every card of the team lands in: Linear issues carry no repository of their own. */
+  repository: string;
   fetch?: typeof fetch;
 };
 
@@ -49,12 +51,14 @@ export type LinearBoardOptions = {
 export class LinearBoard implements Board {
   private readonly apiKey: string;
   private readonly teamKey: string;
+  private readonly repository: string;
   private readonly fetch: typeof fetch;
   private stateIds?: Promise<Map<string, string>>;
 
   constructor(options: LinearBoardOptions) {
     this.apiKey = options.apiKey;
     this.teamKey = options.teamKey;
+    this.repository = options.repository;
     this.fetch = options.fetch ?? globalThis.fetch;
   }
 
@@ -74,7 +78,7 @@ export class LinearBoard implements Board {
     do {
       const data: { issues: { nodes: IssueNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } } =
         await this.request(LIST_ISSUES, { filter, first: PAGE_SIZE, after });
-      cards.push(...data.issues.nodes.map(toCard));
+      cards.push(...data.issues.nodes.map((issue) => toCard(issue, this.repository)));
       after = data.issues.pageInfo.hasNextPage ? data.issues.pageInfo.endCursor : null;
     } while (after !== null);
     return cards;
@@ -127,7 +131,7 @@ export class LinearBoard implements Board {
   }
 }
 
-function toCard(issue: IssueNode): Card {
+function toCard(issue: IssueNode, repository: string): Card {
   return {
     id: issue.id,
     key: issue.identifier,
@@ -136,5 +140,6 @@ function toCard(issue: IssueNode): Card {
     state: issue.state.name,
     labels: issue.labels.nodes.map((label) => label.name),
     url: issue.url,
+    repository,
   };
 }

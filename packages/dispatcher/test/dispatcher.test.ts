@@ -31,7 +31,7 @@ const reviewer: Rule = {
 const silent = { info() {}, warn() {}, error() {} };
 
 function card(id: string, overrides: Partial<Card> = {}): Card {
-  return { id, key: `MEN-${id}`, title: `Card ${id}`, description: "", state: "Ready", labels: ["agent"], ...overrides };
+  return { id, key: `MEN-${id}`, title: `Card ${id}`, description: "", state: "Ready", labels: ["agent"], repository: "acme/menu", ...overrides };
 }
 
 function config(overrides: Partial<DispatcherConfig> = {}): DispatcherConfig {

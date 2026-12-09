@@ -142,6 +142,7 @@ describe("GitHubBoard", () => {
       state: "Ready",
       labels: ["ready-for-agent"],
       url: "https://github.com/Sy1v4in/psst/issues/7",
+      repository: "Sy1v4in/psst",
     });
     expect(calls[0]?.variables).toEqual({ login: "Sy1v4in", number: 1, cursor: null });
     expect(calls[1]?.variables.cursor).toBe("cursor-1");

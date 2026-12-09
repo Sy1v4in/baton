@@ -6,14 +6,15 @@ import type { Board } from "./board.ts";
 import { GitHubBoard } from "./boards/github.ts";
 import { LinearBoard } from "./boards/linear.ts";
 import type { AppConfig } from "./config.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig, originRepository } from "./config.ts";
 import { Dispatcher } from "./dispatcher.ts";
+import { gitRunner } from "./git.ts";
 import { networkFailure } from "./network.ts";
 import { validateConfig } from "./rules.ts";
 import { defaultSandboxes, SandcastleRunner } from "./runner.ts";
 import { GitHubPublisher } from "./publisher.ts";
 
-function buildBoard(config: AppConfig): Board {
+async function buildBoard(config: AppConfig): Promise<Board> {
   if (config.board.kind === "github") {
     return new GitHubBoard({
       ...config.board.github,
@@ -21,7 +22,9 @@ function buildBoard(config: AppConfig): Board {
       triggerState: config.dispatcher.rules[0]?.trigger,
     });
   }
-  return new LinearBoard(config.board.linear);
+  // Linear issues name no repository: their work lands in the one REPO_PATH was cloned from.
+  const repository = await originRepository(gitRunner(config.repoPath));
+  return new LinearBoard({ ...config.board.linear, repository });
 }
 
 function describeBoard(config: AppConfig): string {
@@ -34,10 +37,10 @@ function describeBoard(config: AppConfig): string {
 
 const config = loadConfig(process.env);
 await assertWorktree(config.repoPath);
+const board = await buildBoard(config);
 const base = remoteBase(config.repoPath, config.baseBranch);
 // Fetched once before polling so a wrong BASE_BRANCH or an unreachable remote fails at startup.
 await base.refresh();
-const board = buildBoard(config);
 validateConfig(config.dispatcher, await board.states());
 
 const runner = new SandcastleRunner({

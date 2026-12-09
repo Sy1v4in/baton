@@ -1,7 +1,9 @@
 export type Card = {
   id: string;
-  /** Human-readable key shown on the board, e.g. "MEN-123". Used to name branches. */
+  /** Human-readable key shown on the board, e.g. "MEN-123" or "12". Used to name branches. */
   key: string;
+  /** The repository the card's work lands in, as `owner/repo`; the key is unique only within it. */
+  repository: string;
   title: string;
   description: string;
   state: string;

@@ -14,7 +14,7 @@ function fakeLinear(answers: Record<string, unknown[]>) {
     if (answer === undefined) throw new Error(`Unexpected operation ${operation}`);
     return new Response(JSON.stringify(answer), { status: 200 });
   };
-  return { calls, board: new LinearBoard({ apiKey: "lin_api_test", teamKey: "MEN", fetch }) };
+  return { calls, board: new LinearBoard({ apiKey: "lin_api_test", teamKey: "MEN", repository: "acme/menu", fetch }) };
 }
 
 const states = { data: { workflowStates: { nodes: [{ id: "s-ready", name: "Ready" }, { id: "s-progress", name: "In Progress" }] } } };
@@ -48,6 +48,7 @@ describe("LinearBoard", () => {
 
     expect(cards.map((card) => card.key)).toEqual(["MEN-1", "MEN-2"]);
     expect(cards[0]).toMatchObject({ id: "id-MEN-1", description: "", state: "Ready", labels: ["agent"] });
+    expect(cards.map((card) => card.repository)).toEqual(["acme/menu", "acme/menu"]);
     expect(calls[0]?.authorization).toBe("lin_api_test");
     expect(calls[0]?.variables.filter).toEqual({
       team: { key: { eq: "MEN" } },
