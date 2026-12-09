@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadConfig, originRepository } from "../src/config.ts";
+import { boardId, loadConfig, originRepository } from "../src/config.ts";
 import type { GitRunner } from "../src/git.ts";
 
 /** Model access is mandatory; the board tests below do not care which gateway it is. */
@@ -33,6 +33,28 @@ describe("loadConfig", () => {
   it("rejects a fractional maximum concurrency", () => {
     expect(() => loadConfig({ ...required, MAX_CONCURRENT: "2.5" })).toThrow("MAX_CONCURRENT must be a positive integer");
   });
+
+  it("keeps the records in the user's data directory and posts no run links by default", () => {
+    const config = loadConfig({ ...required, XDG_DATA_HOME: "/data" });
+
+    expect(config.recordsDir).toBe("/data/kanban-agents");
+    expect(config.dashboardUrl).toBeUndefined();
+  });
+
+  it("reads the records directory and the dashboard URL it is given", () => {
+    const config = loadConfig({ ...required, RECORDS_DIR: "/records", DASHBOARD_URL: "http://localhost:4300" });
+
+    expect(config.recordsDir).toBe("/records");
+    expect(config.dashboardUrl).toBe("http://localhost:4300");
+  });
+
+  it("rejects a dashboard URL that is not an http(s) URL", () => {
+    expect(() => loadConfig({ ...required, DASHBOARD_URL: "localhost:4300" })).toThrow("DASHBOARD_URL must be an http(s) URL");
+  });
+
+  it("names a Linear board after its team", () => {
+    expect(boardId(loadConfig({ ...required, LINEAR_TEAM_KEY: "OPS" }).board)).toBe("linear:OPS");
+  });
 });
 
 describe("loadConfig with a GitHub board", () => {
@@ -53,6 +75,7 @@ describe("loadConfig with a GitHub board", () => {
       ...access,
     });
 
+    expect(boardId(config.board)).toBe("github:Sy1v4in/projects/1");
     expect(config.board).toEqual({
       kind: "github",
       github: { token: "ghp_test", owner: "Sy1v4in", repo: "psst", projectNumber: 1, driverField: "Driver" },

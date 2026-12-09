@@ -1,7 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { RecordsReader, RecordsWriter } from "@kanban-agents/dispatcher-records";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Card } from "../src/board.ts";
 import { InMemoryBoard } from "../src/boards/memory.ts";
-import { type AgentJob, type AgentOutcome, type AgentRunner, type Publisher, Dispatcher } from "../src/dispatcher.ts";
+import { type AgentJob, type AgentOutcome, type AgentRunner, type Logger, type Publisher, Dispatcher } from "../src/dispatcher.ts";
 import type { DispatcherConfig, Rule } from "../src/rules.ts";
 
 const STATES = ["Backlog", "Ready", "In Progress", "In Review", "Reviewing", "Blocked", "Done"];
@@ -95,11 +99,41 @@ class ClaimBoard extends InMemoryBoard {
   }
 }
 
-function setup(cards: Card[], dispatcherConfig = config(), publisher?: Publisher) {
-  const board = new InMemoryBoard(STATES, cards);
+const BOARD_ID = "linear:MEN";
+const recordsDirs: string[] = [];
+afterEach(() => {
+  for (const dir of recordsDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** A fresh, empty records directory, removed after the test. */
+function recordsDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "kanban-records-"));
+  recordsDirs.push(dir);
+  return dir;
+}
+
+type SetupOptions<B extends InMemoryBoard> = {
+  publisher?: Publisher;
+  dashboardUrl?: string;
+  /** A board subclass seeded by the test; `cards` is ignored when it is given. */
+  board?: B;
+  /** The records directory; a fresh temporary one by default. */
+  records?: string;
+  log?: Logger;
+};
+
+function setup<B extends InMemoryBoard = InMemoryBoard>(cards: Card[], dispatcherConfig = config(), options: SetupOptions<B> = {}) {
+  const board = options.board ?? (new InMemoryBoard(STATES, cards) as B);
   const runner = new ControlledRunner();
-  const dispatcher = new Dispatcher(board, runner, dispatcherConfig, publisher, silent);
-  return { board, runner, dispatcher };
+  const dir = options.records ?? recordsDir();
+  const dispatcher = new Dispatcher(board, runner, dispatcherConfig, {
+    records: new RecordsWriter({ dir }),
+    boardId: BOARD_ID,
+    dashboardUrl: options.dashboardUrl,
+    publisher: options.publisher,
+    log: options.log ?? silent,
+  });
+  return { board, runner, dispatcher, reader: new RecordsReader({ dir }) };
 }
 
 describe("Dispatcher", () => {
@@ -122,10 +156,8 @@ describe("Dispatcher", () => {
 
   it("starts no agent on a stale base: cards stay ready and the next tick tries again", async () => {
     const errors: string[] = [];
-    const board = new InMemoryBoard(STATES, [card("1")]);
-    const runner = new ControlledRunner();
+    const { board, runner, dispatcher } = setup([card("1")], config(), { log: { ...silent, error: (message: string) => errors.push(message) } });
     runner.refreshFailure = new Error("could not fetch the base branch origin/main: offline");
-    const dispatcher = new Dispatcher(board, runner, config(), undefined, { ...silent, error: (message: string) => errors.push(message) });
 
     await dispatcher.tick();
 
@@ -192,10 +224,11 @@ describe("Dispatcher", () => {
 
     expect(board.card("1").state).toBe("In Review");
     expect(board.comments).toEqual([
+      expect.objectContaining({ markdown: expect.stringContaining("Run started") }),
       expect.objectContaining({ cardId: "1", author: "builder", markdown: expect.stringContaining("Added the endpoint") }),
     ]);
-    expect(board.comments[0]?.markdown).toContain("`agent/men-1`");
-    expect(board.comments[0]?.markdown).toContain("`012345678`");
+    expect(board.comments.at(-1)?.markdown).toContain("`agent/men-1`");
+    expect(board.comments.at(-1)?.markdown).toContain("`012345678`");
   });
 
   it("moves a card the agent reports as blocked to the failure state", async () => {
@@ -206,7 +239,7 @@ describe("Dispatcher", () => {
     await dispatcher.idle();
 
     expect(board.card("1").state).toBe("Blocked");
-    expect(board.comments[0]?.markdown).toContain("Which currency");
+    expect(board.comments.at(-1)?.markdown).toContain("Which currency");
   });
 
   it("moves the card to the failure state and explains why when the agent crashes", async () => {
@@ -217,7 +250,7 @@ describe("Dispatcher", () => {
     await dispatcher.idle();
 
     expect(board.card("1").state).toBe("Blocked");
-    expect(board.comments[0]?.markdown).toBe("Agent failed: sandbox could not start");
+    expect(board.comments.at(-1)?.markdown).toBe("Agent failed: sandbox could not start");
   });
 
   it("stops the agent when a human moves the card out of the claim state, and leaves the card where the human put it", async () => {
@@ -230,7 +263,7 @@ describe("Dispatcher", () => {
 
     expect(runner.runFor("1").signal.aborted).toBe(true);
     expect(board.card("1").state).toBe("Backlog");
-    expect(board.comments[0]?.markdown).toBe("Agent stopped: card was moved to a state the dispatcher does not watch.");
+    expect(board.comments.at(-1)?.markdown).toBe("Agent stopped: card was moved to a state the dispatcher does not watch.");
   });
 
   it("moves a stale claim to the failure state with a comment instead of re-running the agent", async () => {
@@ -240,12 +273,12 @@ describe("Dispatcher", () => {
 
     expect(board.card("1").state).toBe("Blocked");
     expect(runner.runs).toHaveLength(0);
-    expect(board.comments[0]?.markdown).toContain("No agent is working on this card");
+    expect(board.comments.at(-1)?.markdown).toContain("No agent is working on this card");
   });
 
   it("publishes a done outcome and links the pull request in the comment before moving the card", async () => {
     const publisher = new FakePublisher();
-    const { board, runner, dispatcher } = setup([card("1")], config(), publisher);
+    const { board, runner, dispatcher } = setup([card("1")], config(), { publisher });
     await dispatcher.tick();
 
     runner.runFor("1").finish(outcome("done", "Added the endpoint."));
@@ -254,29 +287,27 @@ describe("Dispatcher", () => {
     expect(publisher.calls).toHaveLength(1);
     expect(publisher.calls[0]?.card.id).toBe("1");
     expect(publisher.calls[0]?.outcome.branch).toBe("agent/men-1");
-    expect(board.comments[0]?.markdown).toContain("https://github.com/Sy1v4in/psst/pull/9");
+    expect(board.comments.at(-1)?.markdown).toContain("https://github.com/Sy1v4in/psst/pull/9");
     expect(board.card("1").state).toBe("In Review");
   });
 
   it("moves a card to the failure state when publishing fails, without re-running the agent", async () => {
     const publisher = new FakePublisher();
     publisher.failWith = new Error("rate limited");
-    const { board, runner, dispatcher } = setup([card("1")], config(), publisher);
+    const { board, runner, dispatcher } = setup([card("1")], config(), { publisher });
     await dispatcher.tick();
 
     runner.runFor("1").finish(outcome("done"));
     await dispatcher.idle();
 
     expect(board.card("1").state).toBe("Blocked");
-    expect(board.comments[0]?.markdown).toBe("Publishing failed: rate limited");
+    expect(board.comments.at(-1)?.markdown).toBe("Publishing failed: rate limited");
     await dispatcher.tick();
     expect(runner.runs).toHaveLength(1);
   });
 
   it("writes ownership markers through the board's claim step when it has one", async () => {
-    const board = new ClaimBoard(STATES, [card("1")]);
-    const runner = new ControlledRunner();
-    const dispatcher = new Dispatcher(board, runner, config(), undefined, silent);
+    const { board, dispatcher } = setup([], config(), { board: new ClaimBoard(STATES, [card("1")]) });
 
     await dispatcher.tick();
 
@@ -312,7 +343,7 @@ describe("Dispatcher", () => {
 
     expect(runner.runFor("1").signal.aborted).toBe(true);
     expect(board.card("1").state).toBe("In Progress");
-    expect(board.comments[0]?.markdown).toBe("Agent stopped: the dispatcher was shut down.");
+    expect(board.comments.at(-1)?.markdown).toBe("Agent stopped: the dispatcher was shut down.");
   });
 
   it("keeps dispatching other cards when the board rejects an update for one of them", async () => {
@@ -322,13 +353,331 @@ describe("Dispatcher", () => {
         return super.moveCard(cardId, state);
       }
     }
-    const board = new FlakyBoard(STATES, [card("1"), card("2")]);
-    const runner = new ControlledRunner();
-    const dispatcher = new Dispatcher(board, runner, config(), undefined, silent);
+    const { board, runner, dispatcher } = setup([], config(), { board: new FlakyBoard(STATES, [card("1"), card("2")]) });
 
     await dispatcher.tick();
 
     expect(board.card("1").state).toBe("Ready");
     expect(runner.runs.map((entry) => entry.job.card.id)).toEqual(["2"]);
+  });
+});
+
+describe("Dispatcher records", () => {
+  it("opens a run when it claims a card, identified by repository, card key and run number", async () => {
+    const { reader, dispatcher } = setup([card("1", { title: "Add the endpoint", url: "https://linear.app/x/MEN-1" })]);
+
+    await dispatcher.tick();
+
+    const runs = await reader.listRuns();
+    expect(runs).toEqual([
+      expect.objectContaining({
+        id: "acme/menu/MEN-1/1",
+        repository: "acme/menu",
+        cardKey: "MEN-1",
+        cardTitle: "Add the endpoint",
+        cardUrl: "https://linear.app/x/MEN-1",
+        boardId: "linear:MEN",
+        n: 1,
+        role: "builder",
+        harness: "claude",
+        model: "sonnet",
+        target: "local",
+        branch: "agent/men-1",
+        commits: [],
+      }),
+    ]);
+    expect(runs[0]?.outcome).toBeUndefined();
+    expect(runs[0]?.endedAt).toBeUndefined();
+  });
+
+  it("gives a card's next run the next number, keeping the earlier one", async () => {
+    const { board, runner, reader, dispatcher } = setup([card("1")]);
+    await dispatcher.tick();
+    runner.runFor("1").finish(outcome("blocked"));
+    await dispatcher.idle();
+
+    await board.moveCard("1", "Ready");
+    await dispatcher.tick();
+
+    expect((await reader.listRuns()).map((run) => run.id).sort()).toEqual(["acme/menu/MEN-1/1", "acme/menu/MEN-1/2"]);
+  });
+
+  it("never shares a run between cards with the same key in two repositories", async () => {
+    const { reader, dispatcher } = setup([card("1", { key: "12", repository: "acme/menu" }), card("2", { key: "12", repository: "acme/psst" })]);
+
+    await dispatcher.tick();
+
+    expect((await reader.listRuns()).map((run) => run.id).sort()).toEqual(["acme/menu/12/1", "acme/psst/12/1"]);
+  });
+
+  it("closes a published run as done with its branch, commits, pull request and summary", async () => {
+    const { runner, reader, dispatcher } = setup([card("1")], config(), { publisher: new FakePublisher() });
+    await dispatcher.tick();
+
+    runner.runFor("1").finish({ status: "done", summary: "Added the endpoint.", branch: "spec/orders", commits: ["abc123"] });
+    await dispatcher.idle();
+
+    const run = (await reader.readRun("acme/menu/MEN-1/1"))?.run;
+    expect(run).toMatchObject({
+      outcome: "done",
+      branch: "spec/orders",
+      commits: ["abc123"],
+      pullRequestUrl: "https://github.com/Sy1v4in/psst/pull/9",
+      summary: "Added the endpoint.",
+    });
+    expect(run?.endedAt).toBeDefined();
+  });
+
+  it("closes a run the agent reports as blocked as blocked, with the agent's summary", async () => {
+    const { runner, reader, dispatcher } = setup([card("1")]);
+    await dispatcher.tick();
+
+    runner.runFor("1").finish(outcome("blocked", "Which currency should totals use?"));
+    await dispatcher.idle();
+
+    expect((await reader.readRun("acme/menu/MEN-1/1"))?.run).toMatchObject({
+      outcome: "blocked",
+      commits: ["0123456789abcdef"],
+      summary: "Which currency should totals use?",
+    });
+  });
+
+  it("closes a run whose agent crashed as failed, naming the error", async () => {
+    const { runner, reader, dispatcher } = setup([card("1")]);
+    await dispatcher.tick();
+
+    runner.runFor("1").crash(new Error("sandbox could not start"));
+    await dispatcher.idle();
+
+    expect((await reader.readRun("acme/menu/MEN-1/1"))?.run).toMatchObject({
+      outcome: "failed",
+      summary: "Agent failed: sandbox could not start",
+    });
+  });
+
+  it("closes a run whose publishing failed as failed, keeping the agent's work", async () => {
+    const publisher = new FakePublisher();
+    publisher.failWith = new Error("rate limited");
+    const { runner, reader, dispatcher } = setup([card("1")], config(), { publisher });
+    await dispatcher.tick();
+
+    runner.runFor("1").finish(outcome("done", "Added the endpoint."));
+    await dispatcher.idle();
+
+    const run = (await reader.readRun("acme/menu/MEN-1/1"))?.run;
+    expect(run).toMatchObject({ outcome: "failed", branch: "agent/men-1", commits: ["0123456789abcdef"], summary: "Added the endpoint." });
+    expect(run?.pullRequestUrl).toBeUndefined();
+  });
+
+  it("closes a run whose card was moved as stopped", async () => {
+    const { board, reader, dispatcher } = setup([card("1")]);
+    await dispatcher.tick();
+
+    await board.moveCard("1", "Backlog");
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    expect((await reader.readRun("acme/menu/MEN-1/1"))?.run).toMatchObject({
+      outcome: "stopped",
+      summary: "Agent stopped: card was moved to a state the dispatcher does not watch",
+    });
+  });
+
+  it("closes a run stopped by a graceful shutdown as stopped", async () => {
+    const { reader, dispatcher } = setup([card("1")]);
+    await dispatcher.tick();
+
+    await dispatcher.stopAll("the dispatcher was shut down");
+
+    expect((await reader.readRun("acme/menu/MEN-1/1"))?.run).toMatchObject({
+      outcome: "stopped",
+      summary: "Agent stopped: the dispatcher was shut down",
+    });
+  });
+
+  it("announces the run on the card at claim with its id, driver and sandbox target", async () => {
+    const { board, dispatcher } = setup([card("1"), card("2", { labels: ["agent", "agent:cloud"] })]);
+
+    await dispatcher.tick();
+
+    expect(board.comments).toEqual([
+      { cardId: "1", author: "builder", markdown: "**Run started:** `acme/menu/MEN-1/1`\n**Driver:** `sonnet@claude`\n**Sandbox:** local" },
+      { cardId: "2", author: "builder", markdown: "**Run started:** `acme/menu/MEN-2/1`\n**Driver:** `sonnet@claude`\n**Sandbox:** cloud" },
+    ]);
+  });
+
+  const RUN_LINK = "[Open the run](http://localhost:4300/runs/acme/menu/MEN-1/1)";
+
+  it("ends the \"Run started\" comment with the run link when a dashboard URL is set", async () => {
+    const { board, dispatcher } = setup([card("1")], config(), { dashboardUrl: "http://localhost:4300/" });
+
+    await dispatcher.tick();
+
+    expect(board.comments.at(-1)?.markdown).toBe(
+      `**Run started:** \`acme/menu/MEN-1/1\`\n**Driver:** \`sonnet@claude\`\n**Sandbox:** local\n\n${RUN_LINK}`,
+    );
+  });
+
+  type Ending = (env: ReturnType<typeof setup>) => Promise<void>;
+  const endings: [string, Ending][] = [
+    ["a done outcome", async ({ runner }) => runner.runFor("1").finish(outcome("done"))],
+    ["a blocked outcome", async ({ runner }) => runner.runFor("1").finish(outcome("blocked"))],
+    ["an agent failure", async ({ runner }) => runner.runFor("1").crash(new Error("sandbox could not start"))],
+    ["a stop", async ({ dispatcher }) => dispatcher.stopAll("the dispatcher was shut down")],
+  ];
+
+  it.each(endings)("ends the comment about %s with the run link", async (_name, end) => {
+    const env = setup([card("1")], config(), { dashboardUrl: "http://localhost:4300" });
+    await env.dispatcher.tick();
+
+    await end(env);
+    await env.dispatcher.idle();
+
+    expect(env.board.comments).toHaveLength(2);
+    expect(env.board.comments.at(-1)?.markdown).toMatch(new RegExp(`\\n\\n${RUN_LINK.replace(/[[\]().]/g, "\\$&")}$`));
+  });
+
+  it("ends the publishing failure comment with the run link", async () => {
+    const publisher = new FakePublisher();
+    publisher.failWith = new Error("rate limited");
+    const { board, runner, dispatcher } = setup([card("1")], config(), { publisher, dashboardUrl: "http://localhost:4300" });
+    await dispatcher.tick();
+
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(board.comments.at(-1)?.markdown).toBe(`Publishing failed: rate limited\n\n${RUN_LINK}`);
+  });
+
+  /** The run's timeline as `source kind: text` lines, which is what the run page shows. */
+  async function timelineOf(reader: RecordsReader, id = "acme/menu/MEN-1/1"): Promise<string[]> {
+    const timeline = (await reader.readRun(id))?.timeline ?? [];
+    return timeline.map((event) => `${event.source} ${event.kind}: ${event.text}`);
+  }
+
+  it("records the dispatcher's events of a published run in order", async () => {
+    const { runner, reader, dispatcher } = setup([card("1")], config(), { publisher: new FakePublisher() });
+    await dispatcher.tick();
+
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(await timelineOf(reader)).toEqual([
+      'dispatcher claim: Claimed: "Ready" -> "In Progress" (sonnet@claude, local sandbox)',
+      'dispatcher comment: Posted "Run started"',
+      "dispatcher outcome: Agent reported done",
+      "dispatcher publish: Published https://github.com/Sy1v4in/psst/pull/9",
+      "dispatcher comment: Posted the agent's report",
+      'dispatcher move: Moved to "In Review"',
+    ]);
+  });
+
+  it("records a publishing failure on the timeline", async () => {
+    const publisher = new FakePublisher();
+    publisher.failWith = new Error("rate limited");
+    const { runner, reader, dispatcher } = setup([card("1")], config(), { publisher });
+    await dispatcher.tick();
+
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect((await timelineOf(reader)).slice(2)).toEqual([
+      "dispatcher outcome: Agent reported done",
+      "dispatcher publish: Publishing failed: rate limited",
+      'dispatcher comment: Posted "Publishing failed"',
+      'dispatcher move: Moved to "Blocked"',
+    ]);
+  });
+
+  it("records an agent crash on the timeline", async () => {
+    const { runner, reader, dispatcher } = setup([card("1")]);
+    await dispatcher.tick();
+
+    runner.runFor("1").crash(new Error("sandbox could not start"));
+    await dispatcher.idle();
+
+    expect((await timelineOf(reader)).slice(2)).toEqual([
+      "dispatcher outcome: Agent failed: sandbox could not start",
+      'dispatcher comment: Posted "Agent failed"',
+      'dispatcher move: Moved to "Blocked"',
+    ]);
+  });
+
+  it("records a cancellation on the timeline, without moving the card", async () => {
+    const { board, reader, dispatcher } = setup([card("1")]);
+    await dispatcher.tick();
+
+    await board.moveCard("1", "Backlog");
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    expect((await timelineOf(reader)).slice(2)).toEqual([
+      "dispatcher cancel: Agent stopped: card was moved to a state the dispatcher does not watch",
+      'dispatcher comment: Posted "Agent stopped"',
+    ]);
+  });
+
+  it("runs the agent and reports on the card when the records cannot be written", async () => {
+    const notADirectory = join(recordsDir(), "file");
+    writeFileSync(notADirectory, "");
+    const warnings: string[] = [];
+    const { board, runner, dispatcher } = setup([card("1")], config(), {
+      records: notADirectory,
+      dashboardUrl: "http://localhost:4300",
+      log: { ...silent, warn: (message: string) => warnings.push(message) },
+    });
+
+    await dispatcher.tick();
+    runner.runFor("1").finish(outcome("done", "Added the endpoint."));
+    await dispatcher.idle();
+
+    expect(warnings).toEqual([expect.stringMatching(/^MEN-1: could not record the run: /)]);
+    expect(board.comments.map((comment) => comment.markdown)).toEqual([
+      "**Run started**\n**Driver:** `sonnet@claude`\n**Sandbox:** local",
+      expect.stringContaining("Added the endpoint."),
+    ]);
+    expect(board.comments.at(-1)?.markdown).not.toContain("Open the run");
+    expect(board.card("1").state).toBe("In Review");
+  });
+
+  it("keeps the run when the \"Run started\" comment is refused", async () => {
+    class RefusesFirstComment extends InMemoryBoard {
+      private refused = false;
+      override async comment(cardId: string, markdown: string, author: string): Promise<void> {
+        if (!this.refused) {
+          this.refused = true;
+          throw new Error("rate limited");
+        }
+        return super.comment(cardId, markdown, author);
+      }
+    }
+    const warnings: string[] = [];
+    const { board, runner, reader, dispatcher } = setup([], config(), {
+      board: new RefusesFirstComment(STATES, [card("1")]),
+      log: { ...silent, warn: (message: string) => warnings.push(message) },
+    });
+
+    await dispatcher.tick();
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(warnings).toEqual(["MEN-1: could not announce the run: rate limited"]);
+    expect(board.card("1").state).toBe("In Review");
+    expect((await reader.readRun("acme/menu/MEN-1/1"))?.run.outcome).toBe("done");
+  });
+
+  it("still closes the run when the board refuses the final update", async () => {
+    class ReadOnlyAfterClaim extends InMemoryBoard {
+      override async comment(): Promise<void> {
+        throw new Error("rate limited");
+      }
+    }
+    const { runner, reader, dispatcher } = setup([], config(), { board: new ReadOnlyAfterClaim(STATES, [card("1")]) });
+    await dispatcher.tick();
+
+    runner.runFor("1").finish(outcome("blocked", "Stuck."));
+    await dispatcher.idle();
+
+    expect((await reader.readRun("acme/menu/MEN-1/1"))?.run.outcome).toBe("blocked");
   });
 });

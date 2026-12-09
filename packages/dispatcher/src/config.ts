@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { defaultRecordsDir } from "@kanban-agents/dispatcher-records";
 import { z } from "zod";
 import type { DispatcherConfig, Rule } from "./rules.ts";
 import { HARNESS_MODULES } from "./harnesses/index.ts";
@@ -32,6 +33,10 @@ export type AppConfig = {
   /** Branch of `origin` that new agent branches fork from, fetched before agents start. */
   baseBranch: string;
   pollIntervalMs: number;
+  /** Where the dispatcher records its runs (`RECORDS_DIR`), outside any repository by default. */
+  recordsDir: string;
+  /** The dashboard's base URL (`DASHBOARD_URL`); comments link to runs only when it is set. */
+  dashboardUrl?: string;
   /** The configured harness of every harness a rule runs on, each holding the model access it translates. */
   harnesses: Partial<Record<HarnessName, Harness>>;
   dispatcher: DispatcherConfig;
@@ -101,6 +106,8 @@ function common(env: NodeJS.ProcessEnv, kind: "linear" | "github", harness: Harn
     repoPath: env.REPO_PATH as string,
     baseBranch: env.BASE_BRANCH || "main",
     pollIntervalMs: parseChoice(pollIntervalSchema, env.POLL_INTERVAL_SECONDS ?? "30") * 1000,
+    recordsDir: env.RECORDS_DIR || defaultRecordsDir(env),
+    dashboardUrl: dashboardUrl(env.DASHBOARD_URL),
     harnesses: harnessesFor(env, rules, access),
     dispatcher: {
       rules,
@@ -115,6 +122,20 @@ function common(env: NodeJS.ProcessEnv, kind: "linear" | "github", harness: Harn
 function harnessesFor(env: NodeJS.ProcessEnv, rules: Rule[], access: ModelAccess): Partial<Record<HarnessName, Harness>> {
   const names = [...new Set(rules.map((rule) => rule.harness))];
   return Object.fromEntries(names.map((name) => [name, HARNESS_MODULES[name].fromEnv(env, access)]));
+}
+
+/** A link posted on a card must open in a browser, so a bare `host:port` is refused rather than posted. */
+function dashboardUrl(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const protocol = URL.parse(raw)?.protocol;
+  if (protocol !== "http:" && protocol !== "https:") throw new Error(`DASHBOARD_URL must be an http(s) URL, got "${raw}"`);
+  return raw;
+}
+
+/** The board's id in the dispatcher records: one dispatcher status per board, and every run names its board. */
+export function boardId(board: BoardConfig): string {
+  if (board.kind === "github") return `github:${board.github.owner}/projects/${board.github.projectNumber}`;
+  return `linear:${board.linear.teamKey}`;
 }
 
 function positiveInt(env: NodeJS.ProcessEnv, key: string, fallback?: number): number {

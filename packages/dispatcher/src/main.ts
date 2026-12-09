@@ -1,12 +1,13 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { RecordsWriter } from "@kanban-agents/dispatcher-records";
 import { remoteBase } from "./base.ts";
 import type { Board } from "./board.ts";
 import { GitHubBoard } from "./boards/github.ts";
 import { LinearBoard } from "./boards/linear.ts";
 import type { AppConfig } from "./config.ts";
-import { loadConfig, originRepository } from "./config.ts";
+import { boardId, loadConfig, originRepository } from "./config.ts";
 import { Dispatcher } from "./dispatcher.ts";
 import { gitRunner } from "./git.ts";
 import { networkFailure } from "./network.ts";
@@ -58,7 +59,12 @@ const publisher =
         repoPath: config.repoPath,
       })
     : undefined;
-const dispatcher = new Dispatcher(board, runner, config.dispatcher, publisher);
+const dispatcher = new Dispatcher(board, runner, config.dispatcher, {
+  records: new RecordsWriter({ dir: config.recordsDir }),
+  boardId: boardId(config.board),
+  dashboardUrl: config.dashboardUrl,
+  publisher,
+});
 
 // First signal stops gracefully (agents report on their cards); a second one kills the process.
 const shutdown = new AbortController();
@@ -68,6 +74,7 @@ const watched = config.dispatcher.rules.map((rule) => `"${rule.trigger}" -> ${ru
 console.info(
   `Watching ${describeBoard(config)} (label "${config.dispatcher.label}") every ${config.pollIntervalMs / 1000}s: ${watched}`,
 );
+console.info(`Recording runs in ${config.recordsDir}`);
 
 /** The dispatcher checks out agent branches into the repo, so a warm-up must start from a real worktree. */
 async function assertWorktree(repoPath: string): Promise<void> {
