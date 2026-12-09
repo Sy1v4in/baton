@@ -55,3 +55,35 @@ export const timelineEventSchema = z.object({
   tool: z.string().optional(),
 });
 export type TimelineEvent = z.infer<typeof timelineEventSchema>;
+
+/** The dispatcher's verdict on one card: why it is, or is not, moving. */
+export const cardVerdictSchema = z.object({
+  repository: repositorySchema,
+  cardKey: cardKeySchema,
+  title: z.string(),
+  verdict: z.enum(["running", "waiting", "ignored"]),
+  /** Why a card waits or is ignored, e.g. `no free slot`. */
+  reason: z.string().optional(),
+  /** The run of a running card, when its records could be opened. */
+  runId: z.string().optional(),
+});
+export type CardVerdict = z.infer<typeof cardVerdictSchema>;
+
+/** What the dispatcher saw at its latest tick on one board. Rewritten every tick, never accumulated. */
+export const dispatcherStatusSchema = z.object({
+  /** `github:<owner>/projects/<number>` or `linear:<teamKey>`. */
+  boardId: z.string().min(1),
+  repositories: z.array(repositorySchema),
+  /** The machine and the process of the dispatcher that wrote it. */
+  host: z.string(),
+  pid: z.number().int().positive(),
+  lastTickAt: z.iso.datetime(),
+  pollIntervalMs: z.number().positive(),
+  slots: z.object({ used: z.number().int().nonnegative(), max: z.number().int().positive() }),
+  /** `failed` since the latest base fetch failed: no agent starts until one succeeds. */
+  baseFetch: z.enum(["ok", "failed"]),
+  /** Set while polls fail: the latest failure and how many polls failed in a row. Cleared by the next successful poll. */
+  lastPollFailure: z.object({ message: z.string(), count: z.number().int().positive(), at: z.iso.datetime() }).optional(),
+  verdicts: z.array(cardVerdictSchema),
+});
+export type DispatcherStatus = z.infer<typeof dispatcherStatusSchema>;

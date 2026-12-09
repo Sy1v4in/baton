@@ -1,7 +1,14 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { RUN_FILE, runDirOf, runsDir, TIMELINE_FILE } from "./layout.ts";
-import { type RunRecord, runRecordSchema, type TimelineEvent, timelineEventSchema } from "./schemas.ts";
+import { RUN_FILE, runDirOf, runsDir, statusDir, statusFile, TIMELINE_FILE } from "./layout.ts";
+import {
+  type DispatcherStatus,
+  dispatcherStatusSchema,
+  type RunRecord,
+  runRecordSchema,
+  type TimelineEvent,
+  timelineEventSchema,
+} from "./schemas.ts";
 
 export type RecordsReaderOptions = {
   /** The records directory (`RECORDS_DIR`) the dispatcher writes. */
@@ -69,6 +76,23 @@ export class RecordsReader {
     return raw === null ? null : runRecordSchema.parse(JSON.parse(raw));
   }
 
+  /** The latest dispatcher status of the board, or null when no dispatcher has written one. */
+  async readStatus(boardId: string): Promise<DispatcherStatus | null> {
+    const raw = await readOrNull(statusFile(this.dir, boardId));
+    return raw === null ? null : dispatcherStatusSchema.parse(JSON.parse(raw));
+  }
+
+  /** The latest dispatcher status of every board, sorted by board id. */
+  async listStatuses(): Promise<DispatcherStatus[]> {
+    const statuses: DispatcherStatus[] = [];
+    for (const file of await statusFiles(statusDir(this.dir))) {
+      // A status removed between the listing and the read is simply gone.
+      const raw = await readOrNull(file);
+      if (raw !== null) statuses.push(dispatcherStatusSchema.parse(JSON.parse(raw)));
+    }
+    return statuses.sort((a, b) => a.boardId.localeCompare(b.boardId));
+  }
+
   /**
    * The timeline events written after `offset` (a byte offset into the timeline, 0 for the start). Only
    * complete lines are returned, so following a live run means calling again with the returned offset.
@@ -82,6 +106,18 @@ export class RecordsReader {
     const lines = content.subarray(offset, end).toString("utf8").split("\n").filter((line) => line !== "");
     return { events: lines.map((line) => timelineEventSchema.parse(JSON.parse(line))), offset: end };
   }
+}
+
+/** The status file of every board. A missing status directory means no dispatcher has ticked yet. */
+async function statusFiles(root: string): Promise<string[]> {
+  let entries;
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  return entries.filter((entry) => entry.isFile() && entry.name.endsWith(".json")).map((entry) => join(root, entry.name));
 }
 
 /** `runs/<owner>/<repo>/<card-key>/<n>`: the directories four levels down. Missing levels mean no runs yet. */
