@@ -6,7 +6,13 @@ export type { RunOutcome, RunRecord, TimelineEvent } from "@kanban-agents/dispat
  * `GET /api/runs/<run id>`: the run's metadata and its timeline, as recorded when the request was served.
  * `offset` is where the run's event stream picks up from (`/events?offset=<offset>`), so nothing is sent twice.
  */
-export type RunDetail = { run: RunRecord; timeline: TimelineEvent[]; offset: number };
+export type RunDetail = {
+  run: RunRecord;
+  timeline: TimelineEvent[];
+  offset: number;
+  /** An open run whose board's dispatcher has stopped ticking: nobody runs it, whatever its record says. */
+  presumedInterrupted: boolean;
+};
 
 /**
  * `GET /api/runs/<run id>/events` (Server-Sent Events). Each message's `id` is the timeline offset after it,

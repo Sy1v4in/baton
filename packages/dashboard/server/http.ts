@@ -10,6 +10,8 @@ export type RouteContext = {
   params: Record<string, string>;
   reader: RecordsReader;
   log: (line: string) => void;
+  /** The current time in epoch milliseconds: every liveness judgement uses it. */
+  now: () => number;
   /** How often a stream (SSE) looks for new records. */
   followIntervalMs: number;
 };

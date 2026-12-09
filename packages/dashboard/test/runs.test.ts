@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { dashboard, newRun } from "./helpers.ts";
+import { dashboard, dispatcherAt, newRun, newStatus } from "./helpers.ts";
 
 describe("GET /api/runs/<run id>", () => {
   it("returns a closed run's metadata and its timeline", async () => {
@@ -47,6 +47,37 @@ describe("GET /api/runs/<run id>", () => {
     expect(body.run).not.toHaveProperty("outcome");
     expect(body.run).not.toHaveProperty("endedAt");
     expect(body.timeline).toEqual([]);
+  });
+
+  describe("presumed interrupted", () => {
+    const TICK = Date.parse("2026-12-09T10:00:00.000Z");
+    const POLL_INTERVAL_MS = 30_000;
+
+    async function presumedInterrupted({ open, boardAgeMs }: { open: boolean; boardAgeMs: number | null }): Promise<unknown> {
+      const server = await dashboard({ now: () => TICK + (boardAgeMs ?? 0) });
+      const run = await server.writer.openRun(newRun({ boardId: "linear:MEN" }));
+      if (!open) await run.close({ outcome: "done" });
+      if (boardAgeMs !== null) {
+        await dispatcherAt(server, () => TICK).writeStatus(newStatus({ boardId: "linear:MEN", pollIntervalMs: POLL_INTERVAL_MS }));
+      }
+      return (await (await server.get("/api/runs/acme/menu/MEN-1/1")).json()).presumedInterrupted;
+    }
+
+    it("marks an open run whose board status is stale", async () => {
+      expect(await presumedInterrupted({ open: true, boardAgeMs: 2 * POLL_INTERVAL_MS + 1 })).toBe(true);
+    });
+
+    it("marks an open run whose board has no dispatcher status at all", async () => {
+      expect(await presumedInterrupted({ open: true, boardAgeMs: null })).toBe(true);
+    });
+
+    it("leaves an open run alone while its board's dispatcher ticks", async () => {
+      expect(await presumedInterrupted({ open: true, boardAgeMs: 2 * POLL_INTERVAL_MS })).toBe(false);
+    });
+
+    it("leaves a closed run alone, even on a stale board", async () => {
+      expect(await presumedInterrupted({ open: false, boardAgeMs: 2 * POLL_INTERVAL_MS + 1 })).toBe(false);
+    });
   });
 
   it("answers 404 for a run that is not recorded", async () => {

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type NewRun, RecordsWriter } from "@kanban-agents/dispatcher-records";
+import { type NewRun, type NewStatus, RecordsWriter } from "@kanban-agents/dispatcher-records";
 import { afterEach } from "vitest";
 import { type Dashboard, startDashboard } from "../server/server.ts";
 
@@ -22,16 +22,17 @@ afterEach(async () => {
 });
 
 /** A dashboard on a free port over a fresh records directory, closed and removed after the test. */
-export async function dashboard(options: { staticDir?: string } = {}): Promise<TestDashboard> {
+export async function dashboard(options: { staticDir?: string; now?: () => number } = {}): Promise<TestDashboard> {
   const recordsDir = await mkdtemp(join(tmpdir(), "kanban-dashboard-"));
   const logs: string[] = [];
-  // Streams look for new records often, so a test never waits long for them.
   const server = await startDashboard({
     recordsDir,
     port: 0,
     staticDir: options.staticDir,
-    log: (line) => logs.push(line),
+    now: options.now,
+    // Streams look for new records often, so a test never waits long for them.
     followIntervalMs: 10,
+    log: (line) => logs.push(line),
   });
   cleanups.push(async () => {
     await server.close();
@@ -65,6 +66,23 @@ function get(url: string, host?: string): Promise<Response> {
     req.on("error", reject);
     req.end();
   });
+}
+
+/** A dispatcher writing statuses into the dashboard's records at the time `now` gives, as process `pid`. */
+export function dispatcherAt(server: TestDashboard, now: () => number, pid = 4242): RecordsWriter {
+  return new RecordsWriter({ dir: server.recordsDir, host: "devbox", pid, now: () => new Date(now()) });
+}
+
+export function newStatus(overrides: Partial<NewStatus> = {}): NewStatus {
+  return {
+    boardId: "linear:MEN",
+    repositories: ["acme/menu"],
+    pollIntervalMs: 30_000,
+    slots: { used: 0, max: 2 },
+    baseFetch: "ok",
+    verdicts: [],
+    ...overrides,
+  };
 }
 
 export function newRun(overrides: Partial<NewRun> = {}): NewRun {
