@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
-import { RUN_FILE, runDirOf, runsDir, statusDir, statusFile, TIMELINE_FILE } from "./layout.ts";
+import { dirname, join, relative, sep } from "node:path";
+import { RUN_FILE, runDirOf, runsDir, statusDir, statusFile, TIMELINE_FILE, TRANSCRIPT_DIR } from "./layout.ts";
 import {
   type DispatcherStatus,
   dispatcherStatusSchema,
@@ -94,6 +94,21 @@ export class RecordsReader {
   }
 
   /**
+   * A run's metadata and its transcript (the harness's session file, redacted), or null when no such run is
+   * recorded. The transcript is null while the run is open, since the writer redacts it only when the run
+   * closes, and when the harness produced none.
+   */
+  async readTranscript(id: string): Promise<{ run: RunRecord; transcript: string | null } | null> {
+    const run = await this.readRunRecord(id);
+    if (run === null) return null;
+    if (run.outcome === undefined) return { run, transcript: null };
+    const files = await sessionFiles(join(runDirOf(this.dir, id)!, TRANSCRIPT_DIR));
+    if (files.length === 0) return { run, transcript: null };
+    const contents = await Promise.all(files.map((file) => readFile(file, "utf8")));
+    return { run, transcript: contents.join("") };
+  }
+
+  /**
    * The timeline events written after `offset` (a byte offset into the timeline, 0 for the start). Only
    * complete lines are returned, so following a live run means calling again with the returned offset.
    */
@@ -134,6 +149,24 @@ async function runDirs(root: string, depth = 4): Promise<string[]> {
     entries.filter((entry) => entry.isDirectory()).map((entry) => runDirs(join(root, entry.name), depth - 1)),
   );
   return nested.flat();
+}
+
+/**
+ * The run's session files: `<encoded cwd>/<session>.jsonl`, in name order. A run resumes one session, so there
+ * is normally one; Claude Code's subagent sessions, further down, are not part of the run's transcript.
+ */
+async function sessionFiles(transcriptDir: string): Promise<string[]> {
+  let entries;
+  try {
+    entries = await readdir(transcriptDir, { withFileTypes: true, recursive: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl") && dirname(entry.parentPath) === transcriptDir)
+    .map((entry) => join(entry.parentPath, entry.name))
+    .sort();
 }
 
 async function readOrNull(file: string): Promise<string | null> {
