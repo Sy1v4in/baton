@@ -1,7 +1,7 @@
 import type { DispatcherStatus } from "./schemas.ts";
 
 /** How many poll intervals without a tick make a dispatcher stopped or stuck. */
-export const STALE_AFTER_POLL_INTERVALS = 2;
+const STALE_AFTER_POLL_INTERVALS = 2;
 
 /**
  * A status not rewritten for more than two poll intervals: its dispatcher stopped or is stuck. The board guard

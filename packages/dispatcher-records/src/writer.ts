@@ -1,7 +1,8 @@
-import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { cardDir, RUN_FILE, runId, SANDCASTLE_LOG_FILE, statusDir, statusFile, TIMELINE_FILE, TRANSCRIPT_DIR } from "./layout.ts";
+import { entriesOf, isMissing, readOrNull } from "./files.ts";
+import { cardDir, RUN_FILE, runDir, SANDCASTLE_LOG_FILE, statusDir, statusFile, TIMELINE_FILE, TRANSCRIPT_DIR } from "./layout.ts";
 import { isStale } from "./liveness.ts";
 import { RecordsReader } from "./reader.ts";
 import { Redactor } from "./redaction.ts";
@@ -9,7 +10,9 @@ import {
   type DispatcherStatus,
   dispatcherStatusSchema,
   type RunOutcome,
+  isRunNumber,
   type RunRecord,
+  runIdOf,
   runRecordSchema,
   type TimelineEvent,
   timelineEventSchema,
@@ -27,7 +30,7 @@ export type RecordsWriterOptions = {
   host?: string;
   /** The process named in every dispatcher status; this one by default. */
   pid?: number;
-  /** The clock stamping each dispatcher status; the system clock by default. */
+  /** The clock stamping every record (runs, events, statuses) and judging a status's freshness; the system clock by default. */
   now?: () => Date;
 };
 
@@ -102,13 +105,8 @@ export class RecordsWriter {
 
   /** The board's status, or null when there is none or it cannot be parsed: an unreadable status guards nothing. */
   private async readStatus(boardId: string): Promise<DispatcherStatus | null> {
-    let raw: string;
-    try {
-      raw = await readFile(statusFile(this.dir, boardId), "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw error;
-    }
+    const raw = await readOrNull(statusFile(this.dir, boardId));
+    if (raw === null) return null;
     try {
       return dispatcherStatusSchema.parse(JSON.parse(raw));
     } catch {
@@ -127,14 +125,14 @@ export class RecordsWriter {
     );
     const closed: RunRecord[] = [];
     for (const run of open) {
-      const runDir = join(cardDir(this.dir, run.repository, run.cardKey), String(run.n));
-      const at = new Date().toISOString();
+      const dir = runDir(this.dir, run);
+      const at = this.now().toISOString();
       const event = timelineEventSchema.parse({ at, source: "dispatcher", kind: "outcome", text: INTERRUPTED });
-      await appendFile(join(runDir, TIMELINE_FILE), `${JSON.stringify(event)}\n`);
+      await appendFile(join(dir, TIMELINE_FILE), `${JSON.stringify(event)}\n`);
       // As at any closure, before the outcome: only the startup secrets are known, the run's own died with it.
-      await redactRunFiles(runDir, new Redactor(this.secrets));
+      await redactRunFiles(dir, new Redactor(this.secrets));
       const record = runRecordSchema.parse({ ...run, outcome: "interrupted", endedAt: at, summary: INTERRUPTED, redactedWithRunSecrets: false });
-      await writeAtomically(join(runDir, RUN_FILE), record);
+      await writeAtomically(join(dir, RUN_FILE), record);
       closed.push(record);
     }
     return closed;
@@ -151,17 +149,17 @@ export class RecordsWriter {
     const parent = cardDir(this.dir, run.repository, run.cardKey);
     await mkdir(parent, { recursive: true });
     const n = (await recordedRunNumbers(parent)).reduce((highest, value) => Math.max(highest, value), 0) + 1;
-    const runDir = join(parent, String(n));
+    const dir = join(parent, String(n));
     // Not recursive: an existing directory fails instead of being written over.
-    await mkdir(runDir);
+    await mkdir(dir);
     const record: RunRecord = runRecordSchema.parse({
       ...run,
-      id: runId(run.repository, run.cardKey, n),
+      id: runIdOf(run.repository, run.cardKey, n),
       n,
-      startedAt: new Date().toISOString(),
+      startedAt: this.now().toISOString(),
       commits: [],
     });
-    return RunHandle.create(runDir, record, new Redactor(this.secrets));
+    return RunHandle.create(dir, record, new Redactor(this.secrets), this.now);
   }
 }
 
@@ -175,17 +173,20 @@ export class RunHandle {
   readonly dir: string;
   private record: RunRecord;
   private readonly redactor: Redactor;
+  private readonly now: () => Date;
   /** The last write in the queue; never rejects, so one failed write does not fail the next ones. */
   private written: Promise<void> = Promise.resolve();
 
-  private constructor(dir: string, record: RunRecord, redactor: Redactor) {
+  private constructor(dir: string, record: RunRecord, redactor: Redactor, now: () => Date) {
     this.dir = dir;
     this.record = record;
     this.redactor = redactor;
+    this.now = now;
   }
 
-  static async create(dir: string, record: RunRecord, redactor = new Redactor([])): Promise<RunHandle> {
-    const handle = new RunHandle(dir, record, redactor);
+  /** Writes the open run's record; the writer's `openRun` is the way to open one. */
+  static async create(dir: string, record: RunRecord, redactor: Redactor, now: () => Date): Promise<RunHandle> {
+    const handle = new RunHandle(dir, record, redactor, now);
     await handle.writeRecord();
     return handle;
   }
@@ -218,7 +219,7 @@ export class RunHandle {
   /** Appends one event to the timeline, stamped with the current time, with every secret value redacted. */
   async append(event: NewEvent): Promise<void> {
     const line = timelineEventSchema.parse({
-      at: new Date().toISOString(),
+      at: this.now().toISOString(),
       ...event,
       text: this.redactor.redact(event.text),
       ...(event.tool === undefined ? {} : { tool: this.redactor.redact(event.tool) }),
@@ -234,7 +235,7 @@ export class RunHandle {
   async close(closing: RunClosing): Promise<void> {
     if (this.record.outcome !== undefined) throw new Error(`run ${this.id} is already closed`);
     const given = Object.fromEntries(Object.entries(closing).filter(([, value]) => value !== undefined));
-    this.record = runRecordSchema.parse({ ...this.record, ...given, endedAt: new Date().toISOString(), redactedWithRunSecrets: true });
+    this.record = runRecordSchema.parse({ ...this.record, ...given, endedAt: this.now().toISOString(), redactedWithRunSecrets: true });
     await this.enqueue(async () => {
       await redactRunFiles(this.dir, this.redactor);
       await this.writeRecord();
@@ -279,7 +280,7 @@ async function redactRunFiles(runDir: string, redactor: Redactor): Promise<void>
     try {
       await writeFile(file, redactor.redact(await readFile(file, "utf8")));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      if (isMissing(error)) continue;
       await rm(file, { force: true });
     }
   }
@@ -287,17 +288,9 @@ async function redactRunFiles(runDir: string, redactor: Redactor): Promise<void>
 
 /** Every regular file under `dir`, at any depth; none when `dir` does not exist. */
 async function filesUnder(dir: string): Promise<string[]> {
-  let entries;
-  try {
-    entries = await readdir(dir, { withFileTypes: true, recursive: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-  return entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
+  return (await entriesOf(dir, { recursive: true })).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
 }
 
 async function recordedRunNumbers(parent: string): Promise<number[]> {
-  const entries = await readdir(parent, { withFileTypes: true });
-  return entries.filter((entry) => entry.isDirectory() && /^[1-9]\d*$/.test(entry.name)).map((entry) => Number(entry.name));
+  return (await entriesOf(parent)).filter((entry) => entry.isDirectory() && isRunNumber(entry.name)).map((entry) => Number(entry.name));
 }

@@ -1,4 +1,4 @@
-export const REDACTED = "[redacted]";
+const REDACTED = "[redacted]";
 
 /** Replaces exact secret values by `[redacted]`. */
 export class Redactor {

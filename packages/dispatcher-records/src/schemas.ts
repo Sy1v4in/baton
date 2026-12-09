@@ -15,10 +15,34 @@ export const repositorySchema = z
 
 export const cardKeySchema = segment;
 
-export const runOutcomeSchema = z.enum(["done", "blocked", "failed", "stopped", "interrupted"]);
+/** A run's number as a path segment: one more than the runs already recorded for its card, so never 0 nor padded. */
+const RUN_NUMBER = /^[1-9]\d*$/;
+
+export function isRunNumber(segment: string): boolean {
+  return RUN_NUMBER.test(segment);
+}
+
+/** The run id `<owner>/<repo>/<card-key>/<n>`: the one place it is built. */
+export function runIdOf(repository: string, cardKey: string, n: number | string): string {
+  return `${repository}/${cardKey}/${n}`;
+}
+
+/** The parts of a well-formed run id, or null: the one place it is read, so no malformed id ever reaches a path. */
+export function parseRunId(id: string): { repository: string; cardKey: string; n: number } | null {
+  const parts = id.split("/");
+  if (parts.length !== 4) return null;
+  const [owner, repo, cardKey, n] = parts as [string, string, string, string];
+  const repository = `${owner}/${repo}`;
+  if (!isRunNumber(n) || !repositorySchema.safeParse(repository).success || !cardKeySchema.safeParse(cardKey).success) return null;
+  return { repository, cardKey, n: Number(n) };
+}
+
+export { runPath } from "./run-path.ts";
+
+const runOutcomeSchema = z.enum(["done", "blocked", "failed", "stopped", "interrupted"]);
 export type RunOutcome = z.infer<typeof runOutcomeSchema>;
 
-export const sandboxTargetSchema = z.enum(["local", "cloud"]);
+const sandboxTargetSchema = z.enum(["local", "cloud"]);
 
 /** A run's metadata, rewritten when the run opens and when it closes. */
 export const runRecordSchema = z.object({
@@ -62,14 +86,28 @@ export const timelineEventSchema = z.object({
 });
 export type TimelineEvent = z.infer<typeof timelineEventSchema>;
 
+/** Why a card in a trigger state waits for the dispatcher; a refused claim carries the first line of the board's error. */
+const waitingReasonSchema = z.union([z.enum(["no free slot", "base fetch failing"]), z.templateLiteral(["claim failed: ", z.string()])]);
+export type WaitingReason = z.infer<typeof waitingReasonSchema>;
+
+/** The condition of the dispatch predicate an ignored card misses: the board's four, then the dispatcher's own. */
+const ignoredReasonSchema = z.enum([
+  "no label gate",
+  "unwatched repository",
+  "Driver present",
+  "assignee present",
+  "sandbox target not supported by the rule's harness",
+]);
+export type IgnoredReason = z.infer<typeof ignoredReasonSchema>;
+
 /** The dispatcher's verdict on one card: why it is, or is not, moving. */
-export const cardVerdictSchema = z.object({
+const cardVerdictSchema = z.object({
   repository: repositorySchema,
   cardKey: cardKeySchema,
   title: z.string(),
   verdict: z.enum(["running", "waiting", "ignored"]),
-  /** Why a card waits or is ignored, e.g. `no free slot`. */
-  reason: z.string().optional(),
+  /** Why a card waits or is ignored. */
+  reason: z.union([waitingReasonSchema, ignoredReasonSchema]).optional(),
   /** The run of a running card, when its records could be opened. */
   runId: z.string().optional(),
 });
