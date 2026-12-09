@@ -1,5 +1,5 @@
 import { type DispatcherStatus, isStale, type RecordsReader, type RunRecord } from "@kanban-agents/dispatcher-records";
-import type { RunDetail, RunList } from "../../shared/runs.ts";
+import type { RunDetail, RunList, RunTranscript } from "../../shared/runs.ts";
 import { type Route, type RouteContext, sendError, sendJson } from "../http.ts";
 
 /** A run id is `<owner>/<repo>/<card-key>/<n>`: four path segments. */
@@ -8,6 +8,7 @@ const RUN = "/api/runs/:owner/:repo/:cardKey/:n";
 export const runRoutes: Route[] = [
   { method: "GET", path: "/api/runs", handle: listRuns },
   { method: "GET", path: RUN, handle: getRun },
+  { method: "GET", path: `${RUN}/transcript`, handle: getTranscript },
 ];
 
 export function runIdOf(params: Record<string, string>): string {
@@ -38,6 +39,29 @@ async function getRun({ params, reader, response, log, now }: RouteContext): Pro
   }
   const detail: RunDetail = { ...recorded, presumedInterrupted: await presumedInterrupted(reader, recorded.run, now(), log) };
   sendJson(response, 200, detail);
+}
+
+async function getTranscript({ params, reader, response, log }: RouteContext): Promise<void> {
+  const id = runIdOf(params);
+  let found: Awaited<ReturnType<RecordsReader["readTranscript"]>>;
+  try {
+    found = await reader.readTranscript(id);
+  } catch (error) {
+    log(`run ${id}: unreadable records: ${(error as Error).message}`);
+    sendError(response, 500, `the records of run ${id} are unreadable`);
+    return;
+  }
+  if (found === null) {
+    sendError(response, 404, `no run ${id}`);
+    return;
+  }
+  const body: RunTranscript =
+    found.transcript !== null
+      ? { status: "available", transcript: found.transcript }
+      : found.run.outcome === undefined
+        ? { status: "running" }
+        : { status: "none" };
+  sendJson(response, 200, body);
 }
 
 /**

@@ -25,5 +25,14 @@ export type RunDetail = {
  */
 export type RunEventName = "timeline" | "closed" | "failed";
 
+/**
+ * `GET /api/runs/<run id>/transcript`: the harness's session file for the run (JSON lines), redacted.
+ *
+ * - `available`: the run is over and its harness left a transcript.
+ * - `running`: the run is still open; its transcript is redacted, then served, once it closes.
+ * - `none`: the run is over and its harness produced no transcript (it never started, or crashed first).
+ */
+export type RunTranscript = { status: "available"; transcript: string } | { status: "running" } | { status: "none" };
+
 /** `GET /api/runs`: run metadata without timelines, newest first. Runs whose records are unreadable are left out. */
 export type RunList = { runs: RunRecord[] };
