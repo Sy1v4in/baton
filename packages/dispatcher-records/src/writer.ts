@@ -1,7 +1,7 @@
-import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { cardDir, RUN_FILE, runId, SANDCASTLE_LOG_FILE, statusDir, statusFile, TIMELINE_FILE } from "./layout.ts";
+import { cardDir, RUN_FILE, runId, SANDCASTLE_LOG_FILE, statusDir, statusFile, TIMELINE_FILE, TRANSCRIPT_DIR } from "./layout.ts";
 import { isStale } from "./liveness.ts";
 import { RecordsReader } from "./reader.ts";
 import { Redactor } from "./redaction.ts";
@@ -131,6 +131,8 @@ export class RecordsWriter {
       const at = new Date().toISOString();
       const event = timelineEventSchema.parse({ at, source: "dispatcher", kind: "outcome", text: INTERRUPTED });
       await appendFile(join(runDir, TIMELINE_FILE), `${JSON.stringify(event)}\n`);
+      // As at any closure, before the outcome: only the startup secrets are known, the run's own died with it.
+      await redactRunFiles(runDir, new Redactor(this.secrets));
       const record = runRecordSchema.parse({ ...run, outcome: "interrupted", endedAt: at, summary: INTERRUPTED });
       await writeAtomically(join(runDir, RUN_FILE), record);
       closed.push(record);
@@ -198,6 +200,14 @@ export class RunHandle {
   }
 
   /**
+   * Where the harness's session store writes this run's transcript. Redacted when the run closes, and only
+   * read once it is closed.
+   */
+  get transcriptDir(): string {
+    return join(this.dir, TRANSCRIPT_DIR);
+  }
+
+  /**
    * Adds values to redact from this run's events from now on: the credential and the env the run injects
    * into its sandbox, known only once the run is prepared.
    */
@@ -216,12 +226,19 @@ export class RunHandle {
     await this.enqueue(() => appendFile(join(this.dir, TIMELINE_FILE), `${JSON.stringify(line)}\n`));
   }
 
-  /** Records the run outcome, after every event appended before. A run closes once. */
+  /**
+   * Records the run outcome, after every event appended before. A run closes once. The files the harness and
+   * Sandcastle wrote in the run's directory (transcript, Sandcastle log) are redacted first: a reader takes
+   * the outcome as the sign they are safe to read.
+   */
   async close(closing: RunClosing): Promise<void> {
     if (this.record.outcome !== undefined) throw new Error(`run ${this.id} is already closed`);
     const given = Object.fromEntries(Object.entries(closing).filter(([, value]) => value !== undefined));
     this.record = runRecordSchema.parse({ ...this.record, ...given, endedAt: new Date().toISOString() });
-    await this.enqueue(() => this.writeRecord());
+    await this.enqueue(async () => {
+      await redactRunFiles(this.dir, this.redactor);
+      await this.writeRecord();
+    });
   }
 
   private enqueue(write: () => Promise<void>): Promise<void> {
@@ -250,6 +267,34 @@ async function writeAtomically(file: string, record: unknown): Promise<void> {
   const tmp = `${file}.tmp`;
   await writeFile(tmp, `${JSON.stringify(record, null, 2)}\n`);
   await rename(tmp, file);
+}
+
+/**
+ * Redacts, in place, the files others wrote in a run's directory: the Sandcastle log and every file of the
+ * transcript directory. A file that cannot be redacted is removed rather than left in clear.
+ */
+async function redactRunFiles(runDir: string, redactor: Redactor): Promise<void> {
+  const files = [join(runDir, SANDCASTLE_LOG_FILE), ...(await filesUnder(join(runDir, TRANSCRIPT_DIR)))];
+  for (const file of files) {
+    try {
+      await writeFile(file, redactor.redact(await readFile(file, "utf8")));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      await rm(file, { force: true });
+    }
+  }
+}
+
+/** Every regular file under `dir`, at any depth; none when `dir` does not exist. */
+async function filesUnder(dir: string): Promise<string[]> {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true, recursive: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  return entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
 }
 
 async function recordedRunNumbers(parent: string): Promise<number[]> {
