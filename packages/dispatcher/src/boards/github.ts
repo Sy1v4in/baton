@@ -1,4 +1,4 @@
-import type { Board, Card, CardQuery } from "../board.ts";
+import type { Board, Card, CardListing, CardQuery, IgnoredCard, IgnoredReason } from "../board.ts";
 import { graphqlRequest } from "../github/graphql.ts";
 
 const PAGE_SIZE = 100;
@@ -115,8 +115,6 @@ export type GitHubBoardOptions = {
   projectNumber: number;
   /** Name of the project field holding the agent the card was handed to. */
   driverField?: string;
-  /** State a card must sit in (without assignee or Driver) to be dispatchable. Follows the rules' trigger. */
-  triggerState?: string;
   fetch?: typeof fetch;
 };
 
@@ -130,7 +128,6 @@ export class GitHubBoard implements Board {
   private readonly repo: string;
   private readonly projectNumber: number;
   private readonly driverField: string;
-  private readonly triggerState: string;
   private readonly fetch: typeof fetch;
   private projectInfoPromise?: Promise<ProjectInfo>;
   private readonly itemIdByIssueId = new Map<string, string>();
@@ -141,7 +138,6 @@ export class GitHubBoard implements Board {
     this.repo = options.repo;
     this.projectNumber = options.projectNumber;
     this.driverField = options.driverField ?? "Driver";
-    this.triggerState = options.triggerState ?? "Ready";
     this.fetch = options.fetch ?? globalThis.fetch;
   }
 
@@ -149,9 +145,10 @@ export class GitHubBoard implements Board {
     return [...(await this.projectInfo()).optionIdByName.keys()];
   }
 
-  async listCards(query: CardQuery): Promise<Card[]> {
+  async listCards(query: CardQuery): Promise<CardListing> {
     const wantedRepo = `${this.owner}/${this.repo}`;
     const cards: Card[] = [];
+    const ignored: IgnoredCard[] = [];
     let cursor: string | null = null;
     do {
       const data = await this.request<ItemsPayload>(LIST_ITEMS, {
@@ -163,14 +160,10 @@ export class GitHubBoard implements Board {
       for (const item of page.nodes) {
         const issue = item.content?.__typename === "Issue" ? item.content : null;
         if (!issue) continue;
-        if (issue.repository.nameWithOwner !== wantedRepo) continue;
-        if (query.label !== undefined && !issue.labels.nodes.some((label) => label.name === query.label)) continue;
         const state = item.status?.name ?? "";
-        if (!query.states.includes(state)) continue;
-        // A card in the dispatch trigger state that is owned is deliberately left alone.
-        if (state === this.triggerState && (issue.assignees.nodes.length > 0 || item.driver?.text)) continue;
-        this.itemIdByIssueId.set(issue.id, item.id);
-        cards.push({
+        const trigger = query.triggerStates.includes(state);
+        if (!trigger && !query.claimStates.includes(state)) continue;
+        const card: Card = {
           id: issue.id,
           key: String(issue.number),
           title: issue.title,
@@ -179,11 +172,20 @@ export class GitHubBoard implements Board {
           labels: issue.labels.nodes.map((label) => label.name),
           url: issue.url,
           repository: issue.repository.nameWithOwner,
-        });
+        };
+        const reason = missedCondition(card, query.label, wantedRepo);
+        // In a claim state, only the dispatcher's own cards matter: an owned card there is its agent at work.
+        const missed = trigger ? (reason ?? ownership(issue, item)) : reason;
+        if (missed) {
+          if (trigger) ignored.push({ ...card, reason: missed });
+          continue;
+        }
+        this.itemIdByIssueId.set(issue.id, item.id);
+        cards.push(card);
       }
       cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
     } while (cursor !== null);
-    return cards;
+    return { cards, ignored };
   }
 
   async moveCard(cardId: string, state: string): Promise<void> {
@@ -254,4 +256,18 @@ export class GitHubBoard implements Board {
   private request<T>(query: string, variables: Record<string, unknown>): Promise<T> {
     return graphqlRequest<T>(this.fetch, this.token, query, variables);
   }
+}
+
+/** The conditions every card the dispatcher acts on meets: the label gate and the board's repository. */
+function missedCondition(card: Card, label: string | undefined, repository: string): IgnoredReason | undefined {
+  if (label !== undefined && !card.labels.includes(label)) return "no label gate";
+  if (card.repository !== repository) return "unwatched repository";
+  return undefined;
+}
+
+/** A trigger-state card already owned is left alone; a leftover `Driver` names the dispatcher's own claim. */
+function ownership(issue: IssueContent, item: ItemNode): IgnoredReason | undefined {
+  if (item.driver?.text) return "Driver present";
+  if (issue.assignees.nodes.length > 0) return "assignee present";
+  return undefined;
 }

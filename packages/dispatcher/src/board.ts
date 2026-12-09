@@ -12,10 +12,25 @@ export type Card = {
 };
 
 export type CardQuery = {
-  states: string[];
-  /** When set, only cards carrying this label are returned. */
+  /** States the dispatcher dispatches from: every card in them is returned, dispatchable or ignored. */
+  triggerStates: string[];
+  /** States the dispatcher's agents work in: only label-gated cards of the board's repository are returned. */
+  claimStates: string[];
+  /** The label gate. When set, a card without it is never dispatched. */
   label?: string;
 };
+
+/**
+ * The conditions of the dispatch predicate a board can judge. When several fail, the first one in this order is
+ * named: the label gate, then the repository, then the ownership markers, the dispatcher's `Driver` before the assignee.
+ */
+export type IgnoredReason = "no label gate" | "unwatched repository" | "Driver present" | "assignee present";
+
+/** A trigger-state card the dispatcher must not take, and the condition it misses. */
+export type IgnoredCard = Card & { reason: IgnoredReason };
+
+/** One poll of the board: the cards the dispatcher acts on, and the trigger-state cards it must leave alone. */
+export type CardListing = { cards: Card[]; ignored: IgnoredCard[] };
 
 /**
  * The whole contract between the dispatcher and a kanban.
@@ -27,7 +42,8 @@ export type CardQuery = {
 export interface Board {
   /** Every state name the board knows, used to validate rules at startup. */
   states(): Promise<string[]>;
-  listCards(query: CardQuery): Promise<Card[]>;
+  /** Never drops a trigger-state card silently: one that fails the dispatch predicate comes back as ignored. */
+  listCards(query: CardQuery): Promise<CardListing>;
   moveCard(cardId: string, state: string): Promise<void>;
   /** `author` is the agent role; adapters without agent identities render it in the body. */
   comment(cardId: string, markdown: string, author: string): Promise<void>;

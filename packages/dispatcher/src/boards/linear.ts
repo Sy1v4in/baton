@@ -1,4 +1,4 @@
-import type { Board, Card, CardQuery } from "../board.ts";
+import type { Board, Card, CardListing, CardQuery, IgnoredCard } from "../board.ts";
 
 const LINEAR_GRAPHQL_URL = "https://api.linear.app/graphql";
 const PAGE_SIZE = 100;
@@ -66,12 +66,28 @@ export class LinearBoard implements Board {
     return [...(await this.stateIdsByName()).keys()];
   }
 
-  async listCards(query: CardQuery): Promise<Card[]> {
+  /**
+   * The label gate is the only condition of the dispatch predicate Linear has (no ownership markers, one
+   * repository). Claim states are read label-gated; trigger states are read whole, so the cards without the label
+   * come back as ignored instead of being filtered out by the API.
+   */
+  async listCards({ triggerStates, claimStates, label }: CardQuery): Promise<CardListing> {
+    if (label === undefined) return { cards: await this.issues([...triggerStates, ...claimStates]), ignored: [] };
+    const claimed = claimStates.length > 0 ? await this.issues(claimStates, label) : [];
+    const triggered = triggerStates.length > 0 ? await this.issues(triggerStates) : [];
+    const ignored: IgnoredCard[] = triggered
+      .filter((card) => !card.labels.includes(label))
+      .map((card) => ({ ...card, reason: "no label gate" }));
+    return { cards: [...claimed, ...triggered.filter((card) => card.labels.includes(label))], ignored };
+  }
+
+  /** The team's cards in `states`, carrying `label` when it is given, following every page. */
+  private async issues(states: string[], label?: string): Promise<Card[]> {
     const filter: Record<string, unknown> = {
       team: { key: { eq: this.teamKey } },
-      state: { name: { in: query.states } },
+      state: { name: { in: states } },
     };
-    if (query.label !== undefined) filter.labels = { some: { name: { eq: query.label } } };
+    if (label !== undefined) filter.labels = { some: { name: { eq: label } } };
 
     const cards: Card[] = [];
     let after: string | null = null;
