@@ -1,8 +1,9 @@
-import { CircleAlert, Server } from "lucide-react";
-import type { ReactNode } from "react";
-import type { BoardStatus, CardVerdict } from "../../../../shared/boards.ts";
+import { ChevronDown, ChevronRight, CircleAlert, Server } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import type { BoardStatus, CardVerdict, IgnoredGroup } from "../../../../shared/boards.ts";
 import { Mono } from "@/components/Mono";
 import { CardLink, RunLink } from "@/components/RecordLinks";
+import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { ago } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -42,9 +43,10 @@ export function BoardPanel({ board, now }: { board: BoardStatus; now: number }) 
           {board.baseFetch === "failed" && <Alert>base fetch failing: no agent starts</Alert>}
         </div>
       )}
-      <div className="grid gap-px overflow-hidden rounded-b-xl bg-border sm:grid-cols-2">
+      <div className="grid gap-px overflow-hidden rounded-b-xl bg-border sm:grid-cols-3">
         <VerdictColumn title="Running" cards={board.running} />
         <VerdictColumn title="Waiting" cards={board.waiting} />
+        <IgnoredColumn groups={board.ignored} />
       </div>
     </Card>
   );
@@ -75,23 +77,81 @@ function Alert({ children }: { children: ReactNode }) {
   );
 }
 
+function ColumnTitle({ title, count }: { title: string; count: number }) {
+  return (
+    <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+      {title} <span className="tabular-nums">({count})</span>
+    </h3>
+  );
+}
+
+function CardLabel({ card }: { card: CardVerdict }) {
+  return (
+    <>
+      <Mono className="text-muted-foreground">
+        {card.repository.split("/")[1]}#{card.cardKey}
+      </Mono>{" "}
+      {card.title}
+    </>
+  );
+}
+
+/** Ignored cards are mostly the team's regular work: one folded group per reason, so they never drown the rest. */
+function IgnoredColumn({ groups }: { groups: IgnoredGroup[] }) {
+  const count = groups.reduce((total, group) => total + group.count, 0);
+  return (
+    <div className="bg-card p-3">
+      <ColumnTitle title="Ignored" count={count} />
+      <div className="space-y-1">
+        {groups.map((group) => (
+          <IgnoredReasonGroup key={group.reason} group={group} />
+        ))}
+        {groups.length === 0 && <p className="text-xs text-muted-foreground">none</p>}
+      </div>
+    </div>
+  );
+}
+
+function IgnoredReasonGroup({ group }: { group: IgnoredGroup }) {
+  const [open, setOpen] = useState(false);
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        className="flex w-full items-center gap-1 text-left text-sm hover:text-foreground"
+        onClick={() => setOpen(!open)}
+      >
+        <Chevron className="size-3.5 shrink-0" />
+        <span className="flex-1">{group.reason}</span>
+        <Badge variant="secondary" className="tabular-nums">
+          {group.count}
+        </Badge>
+      </button>
+      {open && (
+        <ul className="mt-1 ml-5 space-y-1">
+          {group.cards.map((card) => (
+            <li key={`${card.repository}/${card.cardKey}`} className="text-xs">
+              <CardLink repository={card.repository} cardKey={card.cardKey}>
+                <CardLabel card={card} />
+              </CardLink>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** A running card links to its run, any other to its card page; a waiting card says why it waits. */
 function VerdictColumn({ title, cards }: { title: string; cards: CardVerdict[] }) {
   return (
     <div className="bg-card p-3">
-      <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-        {title} <span className="tabular-nums">({cards.length})</span>
-      </h3>
+      <ColumnTitle title={title} count={cards.length} />
       <ul className="space-y-2">
         {cards.map((card) => {
-          const label = (
-            <>
-              <Mono className="text-muted-foreground">
-                {card.repository.split("/")[1]}#{card.cardKey}
-              </Mono>{" "}
-              {card.title}
-            </>
-          );
+          const label = <CardLabel card={card} />;
           return (
             <li key={`${card.repository}/${card.cardKey}`} className="text-sm">
               {card.runId ? (
