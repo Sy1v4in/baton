@@ -50,15 +50,23 @@ export class RecordsReader {
     return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.n - a.n || b.id.localeCompare(a.id));
   }
 
-  /** A run's metadata and its whole timeline, or null when no such run is recorded (or `id` is malformed). */
-  async readRun(id: string): Promise<{ run: RunRecord; timeline: TimelineEvent[] } | null> {
+  /**
+   * A run's metadata and its whole timeline, with the offset to follow it from, or null when no such run is
+   * recorded (or `id` is malformed).
+   */
+  async readRun(id: string): Promise<{ run: RunRecord; timeline: TimelineEvent[]; offset: number } | null> {
+    const run = await this.readRunRecord(id);
+    if (run === null) return null;
+    const { events, offset } = await this.readTimeline(id);
+    return { run, timeline: events, offset };
+  }
+
+  /** A run's metadata alone, or null when no such run is recorded (or `id` is malformed). */
+  async readRunRecord(id: string): Promise<RunRecord | null> {
     const runDir = runDirOf(this.dir, id);
     if (runDir === null) return null;
     const raw = await readOrNull(join(runDir, RUN_FILE));
-    if (raw === null) return null;
-    const run = runRecordSchema.parse(JSON.parse(raw));
-    const { events } = await this.readTimeline(id);
-    return { run, timeline: events };
+    return raw === null ? null : runRecordSchema.parse(JSON.parse(raw));
   }
 
   /**

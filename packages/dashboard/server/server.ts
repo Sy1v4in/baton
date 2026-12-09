@@ -16,6 +16,8 @@ export type DashboardOptions = {
   /** The built SPA (Vite's output). Without it, the API still answers and the SPA's routes say how to build it. */
   staticDir?: string;
   log?: (line: string) => void;
+  /** How often a stream (SSE) looks for new records; 500 ms by default. */
+  followIntervalMs?: number;
 };
 
 export type Dashboard = {
@@ -33,6 +35,7 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
     // Listings leave the run out; its own page answers 500 (routes/runs.ts) with the same log line.
     onUnreadableRun: (id, error) => log(`run ${id}: unreadable records: ${error.message}`),
   });
+  const followIntervalMs = options.followIntervalMs ?? 500;
   let port = options.port;
 
   const server = createServer((request, response) => {
@@ -74,7 +77,7 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
       sendError(response, 404, `no such endpoint: ${url.pathname}`);
       return;
     }
-    await found.route.handle({ request, response, url, params: found.params, reader, log });
+    await found.route.handle({ request, response, url, params: found.params, reader, log, followIntervalMs });
   }
 
   await new Promise<void>((resolve, reject) => {
