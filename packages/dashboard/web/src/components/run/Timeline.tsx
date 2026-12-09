@@ -13,7 +13,7 @@ type SourceFilter = "all" | TimelineEvent["source"];
 const SOURCE_FILTERS: SourceFilter[] = ["all", "agent", "dispatcher"];
 
 /**
- * The run's timeline as a dense, terminal-like log: one line per event, in recorded order, filtered by source.
+ * The run's timeline, dense and terminal-like: one line per event, in recorded order, filtered by source.
  * The agent's raw output lines are for debugging a harness: hidden unless asked for.
  */
 export function Timeline({ events, stream, error }: { events: TimelineEvent[]; stream: StreamState; error?: string }) {
