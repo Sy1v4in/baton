@@ -4,6 +4,7 @@ import { accessSecrets, type ModelAccess, resolveAccess } from "../../model-acce
 import type { Harness, HarnessModule } from "../harness.ts";
 import { copyPoolEntries, stageConfigHome } from "../staging.ts";
 import { claudeAccessEnv } from "./access.ts";
+import { parseClaudeLine } from "./stream.ts";
 
 const CONFIG_ENV = "CLAUDE_CONFIG_DIR";
 
@@ -57,6 +58,7 @@ export function createClaudeHarness({ access, settings = { modelAliases: {} }, p
         dispose: async () => home?.dispose(),
       };
     },
+    parseRawLine: parseClaudeLine,
   };
 }
 

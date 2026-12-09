@@ -5,7 +5,7 @@ import type { AgentProvider, AgentStreamEvent, LoggingOption, run, SandboxProvid
 import { RecordsReader, RecordsWriter, type RunHandle } from "@kanban-agents/dispatcher-records";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Card } from "../src/board.ts";
-import type { Harness, HarnessJob, SandboxExtras } from "../src/harnesses/harness.ts";
+import type { Harness, HarnessJob, SandboxExtras, ToolCall } from "../src/harnesses/harness.ts";
 import { promptFor, SandcastleRunner, type SandboxFactories } from "../src/runner.ts";
 import type { Rule } from "../src/rules.ts";
 
@@ -59,6 +59,8 @@ async function harnessed(
     /** The credentials the harness hands the sandbox, and the env its agent gets. */
     secrets?: string[];
     providerEnv?: Record<string, string>;
+    /** The tool calls the harness finds in a raw line of its agent's output. */
+    parseRawLine?: (line: string) => ToolCall[];
   } = {},
 ) {
   const events: string[] = [];
@@ -85,6 +87,7 @@ async function harnessed(
         },
       };
     },
+    parseRawLine: options.parseRawLine ?? (() => []),
   };
   const local: SandboxFactories["local"] = async (given) => {
     events.push("sandbox");
@@ -224,6 +227,28 @@ describe("SandcastleRunner and the run's records", () => {
     expect(await timelineOf(reader, run)).toEqual([
       'agent raw: {"type":"system"}',
       "agent text: Reading the card.",
+      "agent tool: Bash(npm test)",
+    ]);
+  });
+
+  it("records the tool calls the harness finds in a raw line right after it, keeping the raw line", async () => {
+    const { run, reader } = await openRun();
+    const wired = await harnessed({
+      parseRawLine: (line) => (line === "READ_AND_EDIT" ? [{ tool: "Read", text: "src/a.ts" }, { tool: "Edit", text: "src/a.ts" }] : []),
+      stream: [
+        { type: "raw", line: "READ_AND_EDIT", iteration: 1, timestamp: at },
+        { type: "raw", line: "NOTHING", iteration: 1, timestamp: at },
+        { type: "toolCall", name: "Bash", formattedArgs: "npm test", iteration: 1, timestamp: at },
+      ],
+    });
+
+    await wired.runner.run({ card, rule, target: "local", run }, new AbortController().signal);
+
+    expect(await timelineOf(reader, run)).toEqual([
+      "agent raw: READ_AND_EDIT",
+      "agent tool: Read(src/a.ts)",
+      "agent tool: Edit(src/a.ts)",
+      "agent raw: NOTHING",
       "agent tool: Bash(npm test)",
     ]);
   });

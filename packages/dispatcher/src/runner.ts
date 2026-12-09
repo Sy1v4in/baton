@@ -6,7 +6,7 @@ import type { NewEvent } from "@kanban-agents/dispatcher-records";
 import { z } from "zod";
 import type { BaseRef } from "./base.ts";
 import { type AgentJob, type AgentOutcome, type AgentRunner, branchFor, type Logger, type RunSink } from "./dispatcher.ts";
-import type { Harness, HarnessName, SandboxExtras } from "./harnesses/harness.ts";
+import type { Harness, HarnessName, SandboxExtras, ToolCall } from "./harnesses/harness.ts";
 import type { Rule, SandboxTarget } from "./rules.ts";
 import { defaultSkillsPath, loadManifest } from "./skills.ts";
 
@@ -76,7 +76,7 @@ export class SandcastleRunner implements AgentRunner {
     const prepared = await harness.prepare({ rule, skills });
     try {
       const sandbox = await this.options.sandboxes[target]({ mounts: prepared.mounts, env: prepared.env });
-      const stream = sink ? new StreamForwarder(sink, card.key, this.log) : undefined;
+      const stream = sink ? new StreamForwarder(sink, card.key, this.log, (line) => harness.parseRawLine(line)) : undefined;
       try {
         // The sandbox decides which of the harness's env it exports (cloud drops host paths).
         const sandboxEnv = sandbox.agentEnv ?? {};
@@ -122,6 +122,8 @@ export class SandcastleRunner implements AgentRunner {
  * Turns Sandcastle's agent stream into agent events on the run's timeline. Sandcastle calls back synchronously
  * and swallows errors, so each event is appended without waiting (the run's handle keeps them in order) and a
  * failed write is only logged, once per run: the records are for the operator and never stop the agent.
+ * Each raw line stays on the timeline, followed by the tool calls the harness finds in it that Sandcastle
+ * leaves untyped.
  */
 class StreamForwarder {
   private last: Promise<void> = Promise.resolve();
@@ -129,11 +131,13 @@ class StreamForwarder {
   private readonly sink: RunSink;
   private readonly cardKey: string;
   private readonly log: Pick<Logger, "warn">;
+  private readonly toolCallsIn: (line: string) => ToolCall[];
 
-  constructor(sink: RunSink, cardKey: string, log: Pick<Logger, "warn">) {
+  constructor(sink: RunSink, cardKey: string, log: Pick<Logger, "warn">, toolCallsIn: (line: string) => ToolCall[]) {
     this.sink = sink;
     this.cardKey = cardKey;
     this.log = log;
+    this.toolCallsIn = toolCallsIn;
   }
 
   get logFile(): string {
@@ -141,7 +145,13 @@ class StreamForwarder {
   }
 
   forward(event: AgentStreamEvent): void {
-    this.last = this.sink.append({ source: "agent", ...agentEvent(event) }).catch((error: unknown) => {
+    this.append(agentEvent(event));
+    if (event.type !== "raw") return;
+    for (const { tool, text } of this.toolCallsIn(event.line)) this.append({ kind: "tool", tool, text });
+  }
+
+  private append(event: Omit<NewEvent, "source">): void {
+    this.last = this.sink.append({ source: "agent", ...event }).catch((error: unknown) => {
       if (this.warned) return;
       this.warned = true;
       this.log.warn(`${this.cardKey}: could not record the agent's events: ${error instanceof Error ? error.message : String(error)}`);

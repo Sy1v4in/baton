@@ -133,3 +133,81 @@ describe("claudeAccessEnv", () => {
     });
   });
 });
+
+/**
+ * Lines as Claude Code prints them with `--output-format stream-json --verbose`: the envelope Sandcastle's own
+ * parser reads (`parseStreamJsonLine`: an `assistant` message whose content holds `tool_use` blocks), with the
+ * input fields of Claude Code's built-in tools.
+ */
+function assistantLine(...content: object[]): string {
+  return JSON.stringify({
+    type: "assistant",
+    message: {
+      id: "msg_01XcV9",
+      type: "message",
+      role: "assistant",
+      model: "claude-sonnet-4-5-20250929",
+      content,
+      stop_reason: null,
+      usage: { input_tokens: 4, cache_creation_input_tokens: 1520, cache_read_input_tokens: 13880, output_tokens: 88 },
+    },
+    parent_tool_use_id: null,
+    session_id: "5f0c2c8e-3a51-4c1e-9d7e-2b6f3f2d9a10",
+  });
+}
+const toolUse = (name: string, input: object) => ({ type: "tool_use", id: `toolu_${name}`, name, input });
+
+describe("claude harness raw lines", () => {
+  const parse = (line: string) => createClaudeHarness({ access }).parseRawLine(line);
+
+  it("turns a file read into a tool event naming the file", () => {
+    expect(parse(assistantLine(toolUse("Read", { file_path: "/repo/src/runner.ts", offset: 40, limit: 80 })))).toEqual([
+      { tool: "Read", text: "/repo/src/runner.ts" },
+    ]);
+  });
+
+  it.each([
+    ["Edit", { file_path: "/repo/src/board.ts", old_string: "a", new_string: "b", replace_all: false }, "/repo/src/board.ts"],
+    ["Write", { file_path: "/repo/test/board.test.ts", content: "import { it } from 'vitest';\n" }, "/repo/test/board.test.ts"],
+    ["Grep", { pattern: "parseRawLine", path: "/repo/src", glob: "*.ts", output_mode: "files_with_matches" }, "parseRawLine"],
+    ["Glob", { pattern: "src/**/*.test.ts", path: "/repo" }, "src/**/*.test.ts"],
+  ])("turns a %s call into a tool event naming its file or pattern", (name, input, text) => {
+    expect(parse(assistantLine(toolUse(name, input)))).toEqual([{ tool: name, text }]);
+  });
+
+  it("leaves out the tools Sandcastle already types, so they are not recorded twice", () => {
+    const line = assistantLine(
+      { type: "text", text: "Let me look at the runner." },
+      toolUse("Bash", { command: "npm test", description: "Run the tests" }),
+      toolUse("Read", { file_path: "/repo/src/runner.ts" }),
+      toolUse("WebSearch", { query: "sandcastle stream-json" }),
+      toolUse("WebFetch", { url: "https://example.com", prompt: "summarise" }),
+      toolUse("Agent", { description: "Explore the repo", prompt: "...", subagent_type: "Explore" }),
+    );
+
+    expect(parse(line)).toEqual([{ tool: "Read", text: "/repo/src/runner.ts" }]);
+  });
+
+  it.each([
+    ["a line that is not JSON", "Error: connect ECONNREFUSED 127.0.0.1:4000"],
+    ["a truncated line", assistantLine(toolUse("Read", { file_path: "/repo/a.ts" })).slice(0, 60)],
+    ["JSON that is not an object", "[1,2]"],
+    ["the init line", JSON.stringify({ type: "system", subtype: "init", session_id: "5f0c", tools: ["Read", "Edit"], model: "sonnet" })],
+    [
+      "a tool result",
+      JSON.stringify({
+        type: "user",
+        message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_Read", content: "1\timport ..." }] },
+        parent_tool_use_id: null,
+      }),
+    ],
+    ["the result line", JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "<result>...</result>" })],
+    ["an assistant message without content", JSON.stringify({ type: "assistant", message: { role: "assistant" } })],
+    ["a tool Claude Code does not ship", assistantLine(toolUse("mcp__linear__get_issue", { id: "MEN-1" }))],
+    ["a file tool without its field", assistantLine(toolUse("Read", { path: "/repo/a.ts" }))],
+    ["a file tool whose input is not an object", assistantLine({ type: "tool_use", id: "toolu_1", name: "Read", input: "a.ts" })],
+    ["a content block that is not an object", assistantLine("Read" as unknown as object)],
+  ])("finds no tool call in %s", (_, line) => {
+    expect(parse(line)).toEqual([]);
+  });
+});
