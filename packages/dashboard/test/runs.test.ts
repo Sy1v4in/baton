@@ -1,5 +1,4 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { corruptRunRecord } from "@kanban-agents/dispatcher-records/testing";
 import { describe, expect, it } from "vitest";
 import { dashboard, dispatcherAt, newRun, newStatus } from "./helpers.ts";
 
@@ -121,8 +120,7 @@ describe("GET /api/runs/<run id>", () => {
     const server = await dashboard();
     const corrupt = await server.writer.openRun(newRun());
     await server.writer.openRun(newRun({ cardKey: "MEN-2" }));
-    // The one place a test touches the layout: nothing else can produce a corrupt run file.
-    await writeFile(join(corrupt.dir, "run.json"), "{ not json");
+    await corruptRunRecord(server.recordsDir, corrupt.id);
 
     const response = await server.get("/api/runs/acme/menu/MEN-1/1");
 
