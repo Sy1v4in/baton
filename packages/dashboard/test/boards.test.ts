@@ -1,0 +1,102 @@
+import { describe, expect, it } from "vitest";
+import { dashboard, dispatcherAt, newStatus } from "./helpers.ts";
+import { type SseMessage, subscribe } from "./sse.ts";
+
+const TICK = Date.parse("2026-12-09T10:00:00.000Z");
+const POLL_INTERVAL_MS = 30_000;
+
+describe("GET /api/boards", () => {
+  it("lists no boards before any dispatcher has ticked", async () => {
+    const server = await dashboard();
+
+    const response = await server.get("/api/boards");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ boards: [] });
+  });
+
+  it("returns each board's dispatcher status with its running and waiting cards", async () => {
+    const server = await dashboard({ now: () => TICK + 1_000 });
+    await dispatcherAt(server, () => TICK).writeStatus(
+      newStatus({
+        slots: { used: 1, max: 1 },
+        baseFetch: "failed",
+        lastPollFailure: { message: "fetch failed", count: 3, at: "2026-12-09T09:59:30.000Z" },
+        verdicts: [
+          { repository: "acme/menu", cardKey: "MEN-1", title: "Add the endpoint", verdict: "running", runId: "acme/menu/MEN-1/1" },
+          { repository: "acme/menu", cardKey: "MEN-2", title: "Fix the menu", verdict: "waiting", reason: "no free slot" },
+        ],
+      }),
+    );
+
+    const body = await (await server.get("/api/boards")).json();
+
+    expect(body.boards).toEqual([
+      {
+        boardId: "linear:MEN",
+        repositories: ["acme/menu"],
+        host: "devbox",
+        pid: 4242,
+        lastTickAt: "2026-12-09T10:00:00.000Z",
+        pollIntervalMs: POLL_INTERVAL_MS,
+        slots: { used: 1, max: 1 },
+        baseFetch: "failed",
+        lastPollFailure: { message: "fetch failed", count: 3, at: "2026-12-09T09:59:30.000Z" },
+        liveness: "alive",
+        running: [{ repository: "acme/menu", cardKey: "MEN-1", title: "Add the endpoint", verdict: "running", runId: "acme/menu/MEN-1/1" }],
+        waiting: [{ repository: "acme/menu", cardKey: "MEN-2", title: "Fix the menu", verdict: "waiting", reason: "no free slot" }],
+      },
+    ]);
+  });
+
+  it("reports a board as stale once two poll intervals pass without a tick", async () => {
+    let now = TICK + 2 * POLL_INTERVAL_MS;
+    const server = await dashboard({ now: () => now });
+    await dispatcherAt(server, () => TICK).writeStatus(newStatus({ pollIntervalMs: POLL_INTERVAL_MS }));
+    await dispatcherAt(server, () => TICK).writeStatus(newStatus({ boardId: "github:acme/projects/3", pollIntervalMs: 60_000 }));
+
+    const liveness = async () =>
+      ((await (await server.get("/api/boards")).json()).boards as { boardId: string; liveness: string }[]).map(
+        (board) => `${board.boardId} ${board.liveness}`,
+      );
+
+    expect(await liveness()).toEqual(["github:acme/projects/3 alive", "linear:MEN alive"]);
+    now += 1;
+    expect(await liveness()).toEqual(["github:acme/projects/3 alive", "linear:MEN stale"]);
+  });
+});
+
+describe("GET /api/boards/events", () => {
+  type Boards = { boards: { boardId: string; liveness: string; slots: { used: number } }[] };
+  const boardsOf = (message: SseMessage): Boards => JSON.parse(message.data) as Boards;
+
+  it("streams the boards at once, then each new dispatcher status", async () => {
+    let tick = TICK;
+    const server = await dashboard({ now: () => tick });
+    const dispatcher = dispatcherAt(server, () => tick);
+    await dispatcher.writeStatus(newStatus());
+    const stream = await subscribe(`${server.url}/api/boards/events`);
+
+    expect(stream.status).toBe(200);
+    expect(boardsOf(await stream.next()).boards).toEqual([expect.objectContaining({ boardId: "linear:MEN", slots: { used: 0, max: 2 } })]);
+
+    tick += POLL_INTERVAL_MS;
+    await dispatcher.writeStatus(newStatus({ slots: { used: 1, max: 2 } }));
+
+    expect(boardsOf(await stream.next()).boards).toEqual([expect.objectContaining({ slots: { used: 1, max: 2 } })]);
+    stream.close();
+  });
+
+  it("streams a board turning stale, though its dispatcher writes nothing", async () => {
+    let now = TICK;
+    const server = await dashboard({ now: () => now });
+    await dispatcherAt(server, () => TICK).writeStatus(newStatus({ pollIntervalMs: POLL_INTERVAL_MS }));
+    const stream = await subscribe(`${server.url}/api/boards/events`);
+    expect(boardsOf(await stream.next()).boards.map((board) => board.liveness)).toEqual(["alive"]);
+
+    now += 2 * POLL_INTERVAL_MS + 1;
+
+    expect(boardsOf(await stream.next()).boards.map((board) => board.liveness)).toEqual(["stale"]);
+    stream.close();
+  });
+});

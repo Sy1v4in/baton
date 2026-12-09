@@ -1,3 +1,4 @@
+import { type DispatcherStatus, isStale, type RecordsReader, type RunRecord } from "@kanban-agents/dispatcher-records";
 import type { RunDetail, RunList } from "../../shared/runs.ts";
 import { type Route, type RouteContext, sendError, sendJson } from "../http.ts";
 
@@ -20,20 +21,38 @@ async function listRuns({ url, reader, response }: RouteContext): Promise<void> 
   sendJson(response, 200, { runs: await reader.listRuns({ repository, cardKey }) } satisfies RunList);
 }
 
-async function getRun({ params, reader, response, log }: RouteContext): Promise<void> {
+async function getRun({ params, reader, response, log, now }: RouteContext): Promise<void> {
   const id = runIdOf(params);
-  let detail: RunDetail | null;
+  let recorded: Awaited<ReturnType<RecordsReader["readRun"]>>;
   try {
-    detail = await reader.readRun(id);
+    recorded = await reader.readRun(id);
   } catch (error) {
     // The reader refuses a run file it cannot parse: name the run, keep serving the others.
     log(`run ${id}: unreadable records: ${(error as Error).message}`);
     sendError(response, 500, `the records of run ${id} are unreadable`);
     return;
   }
-  if (detail === null) {
+  if (recorded === null) {
     sendError(response, 404, `no run ${id}`);
     return;
   }
+  const detail: RunDetail = { ...recorded, presumedInterrupted: await presumedInterrupted(reader, recorded.run, now(), log) };
   sendJson(response, 200, detail);
+}
+
+/**
+ * An open run nobody is running any more: its board's dispatcher stopped ticking (or never wrote a status), so
+ * the run will only be closed as interrupted at the dispatcher's next start.
+ */
+async function presumedInterrupted(reader: RecordsReader, run: RunRecord, nowMs: number, log: (line: string) => void): Promise<boolean> {
+  if (run.outcome !== undefined) return false;
+  let status: DispatcherStatus | null;
+  try {
+    status = await reader.readStatus(run.boardId);
+  } catch (error) {
+    // An unreadable status vouches for no dispatcher.
+    log(`board ${run.boardId}: unreadable dispatcher status: ${(error as Error).message}`);
+    status = null;
+  }
+  return status === null || isStale(status, nowMs);
 }
