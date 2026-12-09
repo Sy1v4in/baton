@@ -27,8 +27,12 @@ export type Dashboard = {
 
 /** Starts the read-only dashboard server over the records in `recordsDir`. */
 export async function startDashboard(options: DashboardOptions): Promise<Dashboard> {
-  const reader = new RecordsReader({ dir: options.recordsDir });
   const log = options.log ?? ((line: string) => console.error(line));
+  const reader = new RecordsReader({
+    dir: options.recordsDir,
+    // Listings leave the run out; its own page answers 500 (routes/runs.ts) with the same log line.
+    onUnreadableRun: (id, error) => log(`run ${id}: unreadable records: ${error.message}`),
+  });
   let port = options.port;
 
   const server = createServer((request, response) => {

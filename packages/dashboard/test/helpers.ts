@@ -10,6 +10,8 @@ export type TestDashboard = Dashboard & {
   /** Seeds the records the dashboard reads, as the dispatcher would. */
   writer: RecordsWriter;
   recordsDir: string;
+  /** Every line the server logged, in order. */
+  logs: string[];
   /** GET on the dashboard; `host` overrides the Host header (the server's own by default, none when ""). */
   get(path: string, options?: { host?: string }): Promise<Response>;
 };
@@ -22,7 +24,8 @@ afterEach(async () => {
 /** A dashboard on a free port over a fresh records directory, closed and removed after the test. */
 export async function dashboard(options: { staticDir?: string } = {}): Promise<TestDashboard> {
   const recordsDir = await mkdtemp(join(tmpdir(), "kanban-dashboard-"));
-  const server = await startDashboard({ recordsDir, port: 0, staticDir: options.staticDir, log: () => {} });
+  const logs: string[] = [];
+  const server = await startDashboard({ recordsDir, port: 0, staticDir: options.staticDir, log: (line) => logs.push(line) });
   cleanups.push(async () => {
     await server.close();
     await rm(recordsDir, { recursive: true, force: true });
@@ -31,6 +34,7 @@ export async function dashboard(options: { staticDir?: string } = {}): Promise<T
     ...server,
     writer: new RecordsWriter({ dir: recordsDir }),
     recordsDir,
+    logs,
     get: (path, { host } = {}) => get(`${server.url}${path}`, host),
   };
 }
