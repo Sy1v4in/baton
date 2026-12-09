@@ -1,11 +1,13 @@
+import type { RunDetail } from "../../../shared/runs.ts";
 import { ApiRequestError } from "@/api/client";
+import { useLiveRun } from "@/api/run-events";
 import { useRun } from "@/api/runs";
 import { Mono } from "@/components/Mono";
 import { PageMessage } from "@/components/PageMessage";
 import { RunHeader } from "@/components/run/RunHeader";
 import { Timeline } from "@/components/run/Timeline";
 
-/** `/runs/<run id>`: the run's header, then its timeline as recorded when the page loaded. */
+/** `/runs/<run id>`: the run's header, then its timeline, both following the run live until it closes. */
 export function RunPage({ id }: { id: string }) {
   const state = useRun(id);
   if (state.status === "loading") return <PageMessage title="Loading the run…" />;
@@ -23,11 +25,15 @@ export function RunPage({ id }: { id: string }) {
       </PageMessage>
     );
   }
-  const { run, timeline } = state.data;
+  return <LiveRunView id={id} detail={state.data} />;
+}
+
+function LiveRunView({ id, detail }: { id: string; detail: RunDetail }) {
+  const { run, timeline, stream, error } = useLiveRun(id, detail);
   return (
     <div className="space-y-4">
       <RunHeader run={run} />
-      <Timeline events={timeline} open={run.outcome === undefined} />
+      <Timeline events={timeline} stream={stream} error={error} />
     </div>
   );
 }
