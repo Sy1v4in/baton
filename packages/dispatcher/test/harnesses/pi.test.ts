@@ -156,3 +156,61 @@ describe("piAccess", () => {
     expect(() => assertPiReaches({ gateway: "openrouter", apiKey: "sk-or" })).not.toThrow();
   });
 });
+
+/**
+ * Lines as `pi -p --mode json` prints them (pi's docs/json.md, "Tool execution events"), with the argument
+ * schemas of pi's built-in tools (read, edit, write, grep, find, ls). Sandcastle's own pi parser reads the same
+ * `tool_execution_start` event for the tools it types.
+ */
+function toolStart(toolName: string, args: object): string {
+  return JSON.stringify({ type: "tool_execution_start", toolCallId: `call_${toolName}`, toolName, args });
+}
+
+describe("pi harness raw lines", () => {
+  const parse = (line: string) => createPiHarness({ access: litellm }).parseRawLine(line);
+
+  it("turns a file read into a tool event naming the file", () => {
+    expect(parse(toolStart("read", { path: "src/runner.ts", offset: 40, limit: 80 }))).toEqual([{ tool: "Read", text: "src/runner.ts" }]);
+  });
+
+  it.each([
+    ["edit", { path: "src/board.ts", edits: [{ oldText: "a", newText: "b" }] }, "Edit", "src/board.ts"],
+    ["write", { path: "test/board.test.ts", content: "import { it } from 'vitest';\n" }, "Write", "test/board.test.ts"],
+    ["grep", { pattern: "parseRawLine", path: "src", glob: "*.ts", ignoreCase: true }, "Grep", "parseRawLine"],
+    ["find", { pattern: "**/*.test.ts", path: "packages" }, "Find", "**/*.test.ts"],
+    ["ls", { path: "packages/dispatcher/src" }, "Ls", "packages/dispatcher/src"],
+  ])("turns a %s call into a tool event naming its file or pattern", (toolName, args, tool, text) => {
+    expect(parse(toolStart(toolName, args))).toEqual([{ tool, text }]);
+  });
+
+  it("names the working directory for a listing without a path, as pi does", () => {
+    expect(parse(toolStart("ls", {}))).toEqual([{ tool: "Ls", text: "." }]);
+  });
+
+  it("leaves out the tools Sandcastle already types, so they are not recorded twice", () => {
+    expect(parse(toolStart("bash", { command: "npm test", timeout: 120 }))).toEqual([]);
+  });
+
+  it.each([
+    ["a line that is not JSON", "Warning: extension pi-subagents loaded"],
+    ["a truncated line", toolStart("read", { path: "src/a.ts" }).slice(0, 40)],
+    ["JSON that is not an object", "null"],
+    ["the session header", JSON.stringify({ type: "session", version: 3, id: "0b6d", timestamp: "2026-12-03T14:00:00.000Z", cwd: "/repo" })],
+    [
+      "the end of a tool call the model streamed (pi runs it later)",
+      JSON.stringify({
+        type: "message_update",
+        assistantMessageEvent: { type: "toolcall_end", contentIndex: 1, toolCall: { type: "toolCall", id: "call_1", name: "read", arguments: { path: "src/a.ts" } } },
+      }),
+    ],
+    [
+      "a tool's end",
+      JSON.stringify({ type: "tool_execution_end", toolCallId: "call_read", toolName: "read", result: { content: [], details: {} }, isError: false }),
+    ],
+    ["a tool pi does not ship", toolStart("subagent", { agent: "explorer", task: "map the repo" })],
+    ["a file tool without its argument", toolStart("read", { file: "src/a.ts" })],
+    ["a file tool without arguments", JSON.stringify({ type: "tool_execution_start", toolCallId: "call_1", toolName: "read" })],
+  ])("finds no tool call in %s", (_, line) => {
+    expect(parse(line)).toEqual([]);
+  });
+});

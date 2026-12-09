@@ -6,6 +6,7 @@ import { accessSecrets, type ModelAccess, resolveAccess } from "../../model-acce
 import type { Harness, HarnessModule } from "../harness.ts";
 import { copyPoolEntries, stageConfigHome, writeFiles } from "../staging.ts";
 import { assertPiReaches, piAccess } from "./access.ts";
+import { parsePiLine } from "./stream.ts";
 
 export const thinkingSchema = z.enum(["off", "minimal", "low", "medium", "high", "xhigh"], {
   error: (issue) => ({ message: `AGENT_THINKING must be one of off|minimal|low|medium|high|xhigh, got "${String(issue.input)}"` }),
@@ -78,6 +79,7 @@ export function createPiHarness({
         dispose: () => home.dispose(),
       };
     },
+    parseRawLine: parsePiLine,
   };
 }
 

@@ -30,15 +30,25 @@ export type PreparedRun = SandboxExtras & {
   dispose(): Promise<void>;
 };
 
+/** A tool the agent called, as the timeline shows it: `Read(src/main.ts)`. */
+export type ToolCall = { tool: string; text: string };
+
 /**
  * The seam: everything harness-specific (config home, staged files, provider options, how the model is
- * reached) stays behind it. A harness holds its model access and resolves the per-run credential itself.
+ * reached, the format of its output) stays behind it. A harness holds its model access and resolves the
+ * per-run credential itself.
  */
 export type Harness = {
   name: HarnessName;
   /** Sandbox targets the harness can run on. */
   sandboxes: readonly SandboxTarget[];
   prepare(job: HarnessJob): Promise<PreparedRun>;
+  /**
+   * The tool calls in one raw line of the agent's output that Sandcastle does not type itself (it only types
+   * `Bash`, `WebSearch`, `WebFetch` and `Agent`): file reads, edits, writes and searches. Never throws: a line
+   * it does not understand holds no tool call.
+   */
+  parseRawLine(line: string): ToolCall[];
 };
 
 /** A harness before configuration. */
