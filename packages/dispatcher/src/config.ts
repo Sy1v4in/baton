@@ -157,6 +157,8 @@ const SCP_LIKE_REMOTE = /^[^@/\s]+@[^:/\s]+:(?<path>[^\s]+)$/;
 /** `https://host/owner/repo.git`, `ssh://git@host/owner/repo.git` and other scheme URLs. */
 const URL_REMOTE = /^[a-z][a-z0-9+.-]*:\/\/[^/\s]+\/(?<path>[^\s]+)$/i;
 const OWNER_REPO_PATH = /^\/?(?<owner>[^/]+)\/(?<repo>[^/]+?)(?:\.git)?\/?$/;
+/** The `user:token@` of a scheme URL: a remote may embed a credential, which an error message must never print. */
+const URL_USERINFO = /^(?<scheme>[a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/i;
 
 /**
  * The `owner/repo` of the checkout's origin remote. A Linear card carries no repository of its own,
@@ -171,6 +173,6 @@ export async function originRepository(runGit: GitRunner): Promise<string> {
   }
   const path = (SCP_LIKE_REMOTE.exec(url) ?? URL_REMOTE.exec(url))?.groups?.path ?? "";
   const match = OWNER_REPO_PATH.exec(path);
-  if (!match?.groups) throw new Error(`the origin remote of REPO_PATH does not name an owner/repo repository: ${url}`);
+  if (!match?.groups) throw new Error(`the origin remote of REPO_PATH does not name an owner/repo repository: ${url.replace(URL_USERINFO, "$<scheme>")}`);
   return `${match.groups.owner}/${match.groups.repo}`;
 }
