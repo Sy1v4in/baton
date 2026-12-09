@@ -1,5 +1,6 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
+import { entriesOf, readBufferOrNull, readOrNull } from "./files.ts";
 import { RUN_FILE, runDirOf, runsDir, statusDir, statusFile, TIMELINE_FILE, TRANSCRIPT_DIR } from "./layout.ts";
 import {
   type DispatcherStatus,
@@ -126,29 +127,14 @@ export class RecordsReader {
 
 /** The status file of every board. A missing status directory means no dispatcher has ticked yet. */
 async function statusFiles(root: string): Promise<string[]> {
-  let entries;
-  try {
-    entries = await readdir(root, { withFileTypes: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-  return entries.filter((entry) => entry.isFile() && entry.name.endsWith(".json")).map((entry) => join(root, entry.name));
+  return (await entriesOf(root)).filter((entry) => entry.isFile() && entry.name.endsWith(".json")).map((entry) => join(root, entry.name));
 }
 
 /** `runs/<owner>/<repo>/<card-key>/<n>`: the directories four levels down. Missing levels mean no runs yet. */
 async function runDirs(root: string, depth = 4): Promise<string[]> {
   if (depth === 0) return [root];
-  let entries;
-  try {
-    entries = await readdir(root, { withFileTypes: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-  const nested = await Promise.all(
-    entries.filter((entry) => entry.isDirectory()).map((entry) => runDirs(join(root, entry.name), depth - 1)),
-  );
+  const entries = (await entriesOf(root)).filter((entry) => entry.isDirectory());
+  const nested = await Promise.all(entries.map((entry) => runDirs(join(root, entry.name), depth - 1)));
   return nested.flat();
 }
 
@@ -157,28 +143,8 @@ async function runDirs(root: string, depth = 4): Promise<string[]> {
  * is normally one; Claude Code's subagent sessions, further down, are not part of the run's transcript.
  */
 async function sessionFiles(transcriptDir: string): Promise<string[]> {
-  let entries;
-  try {
-    entries = await readdir(transcriptDir, { withFileTypes: true, recursive: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-  return entries
+  return (await entriesOf(transcriptDir, { recursive: true }))
     .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl") && dirname(entry.parentPath) === transcriptDir)
     .map((entry) => join(entry.parentPath, entry.name))
     .sort();
-}
-
-async function readOrNull(file: string): Promise<string | null> {
-  return (await readBufferOrNull(file))?.toString("utf8") ?? null;
-}
-
-async function readBufferOrNull(file: string): Promise<Buffer | null> {
-  try {
-    return await readFile(file);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
 }

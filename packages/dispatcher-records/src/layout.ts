@@ -1,9 +1,10 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { cardKeySchema, repositorySchema } from "./schemas.ts";
+import { cardKeySchema, parseRunId, repositorySchema } from "./schemas.ts";
 
 /**
- * Where the records live under the records directory. Only the writer and the reader know it:
+ * Where the records live under the records directory. Only the writer, the reader and the test-only entry
+ * (`testing.ts`) know it:
  *
  * ```
  * runs/<owner>/<repo>/<card-key>/<n>/run.json        metadata, rewritten on open and close
@@ -45,17 +46,12 @@ export function cardDir(root: string, repository: string, cardKey: string): stri
   return join(runsDir(root), owner, repo, cardKeySchema.parse(cardKey));
 }
 
-export function runId(repository: string, cardKey: string, n: number): string {
-  return `${repository}/${cardKey}/${n}`;
-}
-
 /** The run's directory, or null when `id` is not a well-formed `<owner>/<repo>/<card-key>/<n>`. */
 export function runDirOf(root: string, id: string): string | null {
-  const parts = id.split("/");
-  if (parts.length !== 4) return null;
-  const [owner, repo, cardKey, n] = parts as [string, string, string, string];
-  if (!/^[1-9]\d*$/.test(n)) return null;
-  const repository = `${owner}/${repo}`;
-  if (!repositorySchema.safeParse(repository).success || !cardKeySchema.safeParse(cardKey).success) return null;
-  return join(cardDir(root, repository, cardKey), n);
+  const run = parseRunId(id);
+  return run === null ? null : runDir(root, run);
+}
+
+export function runDir(root: string, run: { repository: string; cardKey: string; n: number }): string {
+  return join(cardDir(root, run.repository, run.cardKey), String(run.n));
 }

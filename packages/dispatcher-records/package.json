@@ -4,6 +4,7 @@
   "private": true,
   "description": "The dispatcher records on disk: record schemas, the dispatcher's writer and the dashboard's reader",
   "type": "module",
+  "sideEffects": false,
   "engines": {
     "node": ">=23.6"
   },

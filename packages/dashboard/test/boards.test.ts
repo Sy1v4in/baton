@@ -1,3 +1,4 @@
+import type { IgnoredReason } from "@kanban-agents/dispatcher-records";
 import { describe, expect, it } from "vitest";
 import { dashboard, dispatcherAt, newStatus } from "./helpers.ts";
 import { type SseMessage, subscribe } from "./sse.ts";
@@ -52,7 +53,7 @@ describe("GET /api/boards", () => {
 
   it("groups the ignored cards by reason, with their count, reasons in alphabetical order", async () => {
     const server = await dashboard({ now: () => TICK + 1_000 });
-    const ignored = (cardKey: string, reason: string) =>
+    const ignored = (cardKey: string, reason: IgnoredReason) =>
       ({ repository: "acme/menu", cardKey, title: `Card ${cardKey}`, verdict: "ignored", reason }) as const;
     await dispatcherAt(server, () => TICK).writeStatus(
       newStatus({
