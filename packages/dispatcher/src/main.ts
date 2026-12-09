@@ -15,7 +15,14 @@ import { validateConfig } from "./rules.ts";
 import { defaultSandboxes, SandcastleRunner } from "./runner.ts";
 import { GitHubPublisher } from "./publisher.ts";
 
-async function buildBoard(config: AppConfig): Promise<Board> {
+/** The repository the board's cards land in, named on every Linear card and in the dispatcher status. */
+async function boardRepository(config: AppConfig): Promise<string> {
+  if (config.board.kind === "github") return `${config.board.github.owner}/${config.board.github.repo}`;
+  // Linear issues name no repository: their work lands in the one REPO_PATH was cloned from.
+  return originRepository(gitRunner(config.repoPath));
+}
+
+function buildBoard(config: AppConfig, repository: string): Board {
   if (config.board.kind === "github") {
     return new GitHubBoard({
       ...config.board.github,
@@ -23,8 +30,6 @@ async function buildBoard(config: AppConfig): Promise<Board> {
       triggerState: config.dispatcher.rules[0]?.trigger,
     });
   }
-  // Linear issues name no repository: their work lands in the one REPO_PATH was cloned from.
-  const repository = await originRepository(gitRunner(config.repoPath));
   return new LinearBoard({ ...config.board.linear, repository });
 }
 
@@ -38,11 +43,9 @@ function describeBoard(config: AppConfig): string {
 
 const config = loadConfig(process.env);
 await assertWorktree(config.repoPath);
-const board = await buildBoard(config);
+const repository = await boardRepository(config);
+const board = buildBoard(config, repository);
 const base = remoteBase(config.repoPath, config.baseBranch);
-// Fetched once before polling so a wrong BASE_BRANCH or an unreachable remote fails at startup.
-await base.refresh();
-validateConfig(config.dispatcher, await board.states());
 
 const runner = new SandcastleRunner({
   repoPath: config.repoPath,
@@ -62,9 +65,17 @@ const publisher =
 const dispatcher = new Dispatcher(board, runner, config.dispatcher, {
   records: new RecordsWriter({ dir: config.recordsDir, secrets: config.secrets }),
   boardId: boardId(config.board),
+  repositories: [repository],
+  pollIntervalMs: config.pollIntervalMs,
   dashboardUrl: config.dashboardUrl,
   publisher,
 });
+
+// Before anything reaches the board or the remote: a second dispatcher on this host stops here (ADR 0007).
+await dispatcher.takeBoard();
+// Fetched once before polling so a wrong BASE_BRANCH or an unreachable remote fails at startup.
+await base.refresh();
+validateConfig(config.dispatcher, await board.states());
 
 // First signal stops gracefully (agents report on their cards); a second one kills the process.
 const shutdown = new AbortController();
