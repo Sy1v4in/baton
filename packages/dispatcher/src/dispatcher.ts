@@ -1,9 +1,19 @@
-import type { CardVerdict, DispatcherStatus, NewEvent, NewStatus, RecordsWriter, RunClosing, RunHandle } from "@kanban-agents/dispatcher-records";
+import {
+  type CardVerdict,
+  type DispatcherStatus,
+  type IgnoredReason,
+  type NewEvent,
+  type NewStatus,
+  type RecordsWriter,
+  type RunClosing,
+  type RunHandle,
+  runPath,
+} from "@kanban-agents/dispatcher-records";
 import type { Board, Card, CardListing, IgnoredCard } from "./board.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
 
 /** The ignored reason only the dispatcher can judge: the board knows nothing of harnesses. */
-const UNSUPPORTED_TARGET = "sandbox target not supported by the rule's harness";
+const UNSUPPORTED_TARGET = "sandbox target not supported by the rule's harness" satisfies IgnoredReason;
 
 /**
  * Where a running agent's activity goes: its run's timeline (agent events), the values to redact from it, and,
@@ -61,6 +71,7 @@ type RunningJob = {
   /** The card as claimed: its key and title name the run in the dispatcher status. */
   card: Card;
   rule: Rule;
+  target: SandboxTarget;
   controller: AbortController;
   /** Set once the run is over, so the dispatcher's own state changes are not mistaken for a human move. */
   finishing: boolean;
@@ -218,7 +229,7 @@ export class Dispatcher {
       pollIntervalMs: this.pollIntervalMs,
       slots: { used: this.running.size, max: this.config.maxConcurrent },
       baseFetch: this.baseFetch,
-      ...definedOnly({ lastPollFailure: this.pollFailure }),
+      lastPollFailure: this.pollFailure,
       verdicts: [...running, ...notRunning],
     };
   }
@@ -295,11 +306,17 @@ export class Dispatcher {
       this.log.warn(`${card.key}: could not find the card's latest run: ${describe(error)}`);
       return "";
     }
-    return runId ? `\n\n[Open the run](${runUrl(this.dashboardUrl, runId)})` : "";
+    return this.runLink(runId);
+  }
+
+  /** What every comment about a run ends with: a link to its page, or nothing without a dashboard URL or a run. */
+  private runLink(runId: string | null | undefined): string {
+    if (!this.dashboardUrl || !runId) return "";
+    return `\n\n[Open the run](${this.dashboardUrl.replace(/\/+$/, "")}${runPath(runId)})`;
   }
 
   private async start(card: Card, rule: Rule, target: SandboxTarget): Promise<void> {
-    const job: RunningJob = { card, rule, controller: new AbortController(), finishing: false, done: Promise.resolve() };
+    const job: RunningJob = { card, rule, target, controller: new AbortController(), finishing: false, done: Promise.resolve() };
     // Registered before the claim so the next tick never sees a claimed card without its job.
     this.running.set(card.id, job);
     const driver = `${rule.model}@${rule.harness}`;
@@ -318,15 +335,15 @@ export class Dispatcher {
       throw error;
     }
     job.run = await this.openRun(card, rule, target);
-    await this.record(card, job, "claim", `Claimed: "${rule.trigger}" -> "${rule.claim}" (${driver}, ${target} sandbox)`);
+    await this.record(job, "claim", `Claimed: "${rule.trigger}" -> "${rule.claim}" (${driver}, ${target} sandbox)`);
     try {
-      await this.commentOnRun(card, job, formatRunStarted(job.run?.id, driver, target), '"Run started"');
+      await this.commentOnRun(job, formatRunStarted(job.run?.id, driver, target), '"Run started"');
     } catch (error) {
       // Like the ownership markers, the announcement must not lose the run.
       this.log.warn(`${card.key}: could not announce the run: ${describe(error)}`);
     }
     this.log.info(`${card.key}: "${rule.trigger}" -> ${rule.role} agent (${rule.harness}, ${target} sandbox)`);
-    job.done = this.execute({ card, rule, target, run: job.run }, job);
+    job.done = this.execute(job);
   }
 
   private async openRun(card: Card, rule: Rule, target: SandboxTarget): Promise<RunHandle | undefined> {
@@ -350,14 +367,14 @@ export class Dispatcher {
     }
   }
 
-  private async execute(agentJob: AgentJob, job: RunningJob): Promise<void> {
-    const { card, rule } = agentJob;
+  private async execute(job: RunningJob): Promise<void> {
+    const { card, rule, target, run } = job;
     // Decided before the board is updated, so the run closes with its outcome even when the board refuses.
     let closing: RunClosing | undefined;
     try {
       let outcome: AgentOutcome;
       try {
-        outcome = await this.runner.run(agentJob, job.controller.signal);
+        outcome = await this.runner.run({ card, rule, target, run }, job.controller.signal);
       } catch (error) {
         job.finishing = true;
         const { signal } = job.controller;
@@ -365,11 +382,11 @@ export class Dispatcher {
           ? ({ outcome: "stopped", summary: `Agent stopped: ${describe(signal.reason)}` } as const)
           : ({ outcome: "failed", summary: `Agent failed: ${describe(error)}` } as const);
         closing = ended;
-        await this.reportFailure(card, job, ended);
+        await this.reportFailure(job, ended);
         return;
       }
       job.finishing = true;
-      await this.record(card, job, "outcome", `Agent reported ${outcome.status}`);
+      await this.record(job, "outcome", `Agent reported ${outcome.status}`);
       const report = { branch: outcome.branch, commits: outcome.commits, summary: outcome.summary };
       const success = outcome.status === "done";
       let prUrl: string | null = null;
@@ -380,77 +397,71 @@ export class Dispatcher {
           // The agent's work exists on the branch; publishing failed. Never re-run it.
           const failed = `Publishing failed: ${describe(error)}`;
           closing = { outcome: "failed", ...report, summary: failed };
-          await this.record(card, job, "publish", failed);
-          await this.commentOnRun(card, job, failed, '"Publishing failed"');
-          await this.moveRun(card, job, rule.failure);
+          await this.record(job, "publish", failed);
+          await this.commentOnRun(job, failed, '"Publishing failed"');
+          await this.moveRun(job, rule.failure);
           this.log.error(`${card.key}: ${rule.role} publishing failed: ${describe(error)}`);
           return;
         }
-        if (prUrl) await this.record(card, job, "publish", `Published ${prUrl}`);
+        if (prUrl) await this.record(job, "publish", `Published ${prUrl}`);
       }
       closing = { outcome: outcome.status, ...report, pullRequestUrl: prUrl ?? undefined };
       const next = success ? rule.success : rule.failure;
-      await this.commentOnRun(card, job, formatOutcome(outcome, prUrl), "the agent's report");
-      await this.moveRun(card, job, next);
+      await this.commentOnRun(job, formatOutcome(outcome, prUrl), "the agent's report");
+      await this.moveRun(job, next);
       this.log.info(`${card.key}: ${rule.role} ${outcome.status} -> "${next}"`);
     } catch (boardError) {
       // The card stays in its claim state; a later tick turns it into a stale claim.
       this.log.error(`${card.key}: could not update the card: ${describe(boardError)}`);
     } finally {
-      if (closing) await this.closeRun(card, job, closing);
+      if (closing) await this.closeRun(job, closing);
       this.running.delete(card.id);
     }
   }
 
   /** Reports a run that ended without an agent report: stopped by its abort signal, or failed. */
-  private async reportFailure(card: Card, job: RunningJob, closing: { outcome: "stopped" | "failed"; summary: string }): Promise<void> {
-    const { rule } = job;
+  private async reportFailure(job: RunningJob, closing: { outcome: "stopped" | "failed"; summary: string }): Promise<void> {
+    const { card, rule } = job;
     if (closing.outcome === "stopped") {
       // The human (or a shutdown) decided where the card goes; leave its state alone.
       this.log.info(`${card.key}: ${closing.summary} (${rule.role})`);
-      await this.record(card, job, "cancel", closing.summary);
-      await this.commentOnRun(card, job, `${closing.summary}.`, '"Agent stopped"');
+      await this.record(job, "cancel", closing.summary);
+      await this.commentOnRun(job, `${closing.summary}.`, '"Agent stopped"');
       return;
     }
     this.log.error(`${card.key}: ${closing.summary} (${rule.role})`);
-    await this.record(card, job, "outcome", closing.summary);
-    await this.commentOnRun(card, job, closing.summary, '"Agent failed"');
-    await this.moveRun(card, job, rule.failure);
+    await this.record(job, "outcome", closing.summary);
+    await this.commentOnRun(job, closing.summary, '"Agent failed"');
+    await this.moveRun(job, rule.failure);
   }
 
   /** Comments on the run's card, ending with the run link when a dashboard URL is set, and records it. */
-  private async commentOnRun(card: Card, job: RunningJob, markdown: string, label: string): Promise<void> {
-    const link = this.dashboardUrl && job.run ? `\n\n[Open the run](${runUrl(this.dashboardUrl, job.run.id)})` : "";
-    await this.board.comment(card.id, `${markdown}${link}`, job.rule.role);
-    await this.record(card, job, "comment", `Posted ${label}`);
+  private async commentOnRun(job: RunningJob, markdown: string, label: string): Promise<void> {
+    await this.board.comment(job.card.id, `${markdown}${this.runLink(job.run?.id)}`, job.rule.role);
+    await this.record(job, "comment", `Posted ${label}`);
   }
 
-  private async moveRun(card: Card, job: RunningJob, state: string): Promise<void> {
-    await this.board.moveCard(card.id, state);
-    await this.record(card, job, "move", `Moved to "${state}"`);
+  private async moveRun(job: RunningJob, state: string): Promise<void> {
+    await this.board.moveCard(job.card.id, state);
+    await this.record(job, "move", `Moved to "${state}"`);
   }
 
   /** Appends a dispatcher event to the run's timeline. Records are for the operator: a failed write is only logged. */
-  private async record(card: Card, job: RunningJob, kind: NewEvent["kind"], text: string): Promise<void> {
+  private async record(job: RunningJob, kind: NewEvent["kind"], text: string): Promise<void> {
     try {
       await job.run?.append({ source: "dispatcher", kind, text });
     } catch (error) {
-      this.log.warn(`${card.key}: could not record a ${kind} event: ${describe(error)}`);
+      this.log.warn(`${job.card.key}: could not record a ${kind} event: ${describe(error)}`);
     }
   }
 
-  private async closeRun(card: Card, job: RunningJob, closing: RunClosing): Promise<void> {
+  private async closeRun(job: RunningJob, closing: RunClosing): Promise<void> {
     try {
       await job.run?.close(closing);
     } catch (error) {
-      this.log.warn(`${card.key}: could not record the run outcome: ${describe(error)}`);
+      this.log.warn(`${job.card.key}: could not record the run outcome: ${describe(error)}`);
     }
   }
-}
-
-/** The run's page on the dashboard. Run ids are path-like (`owner/repo/key/n`), so each segment is encoded on its own. */
-function runUrl(dashboardUrl: string, runId: string): string {
-  return `${dashboardUrl.replace(/\/+$/, "")}/runs/${runId.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 export function formatOutcome(outcome: AgentOutcome, prUrl: string | null = null): string {
@@ -472,12 +483,8 @@ function formatRunStarted(runId: string | undefined, driver: string, target: San
 }
 
 function verdictOn(card: Card, verdict: CardVerdict["verdict"], details: Pick<CardVerdict, "reason" | "runId">): CardVerdict {
-  return { repository: card.repository, cardKey: card.key, title: card.title, verdict, ...definedOnly(details) };
-}
-
-/** The status is JSON: a field left undefined is left out rather than written as nothing. */
-function definedOnly<T extends object>(fields: T): Partial<T> {
-  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>;
+  // A detail left undefined is left out of the status, which is written as JSON.
+  return { repository: card.repository, cardKey: card.key, title: card.title, verdict, ...details };
 }
 
 export function branchFor(cardKey: string): string {

@@ -1,3 +1,5 @@
+import type { IgnoredReason as VerdictIgnoredReason } from "@kanban-agents/dispatcher-records";
+
 export type Card = {
   id: string;
   /** Human-readable key shown on the board, e.g. "MEN-123" or "12". Used to name branches. */
@@ -26,7 +28,7 @@ export type CardQuery = {
  * The conditions of the dispatch predicate a board can judge. When several fail, the first one in this order is
  * named: the label gate, then the repository, then the ownership markers, the dispatcher's `Driver` before the assignee.
  */
-export type IgnoredReason = "no label gate" | "unwatched repository" | "Driver present" | "assignee present";
+export type IgnoredReason = Exclude<VerdictIgnoredReason, "sandbox target not supported by the rule's harness">;
 
 /** A trigger-state card the dispatcher must not take, and the condition it misses. */
 export type IgnoredCard = Card & { reason: IgnoredReason };
