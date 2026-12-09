@@ -6,11 +6,11 @@ On the home page, the Ignored column groups cards by reason with counts, folded 
 
 **Blocked by:** 07
 
-**Status:** ready-for-agent
+**Status:** done (merged into `feat/activity-dashboard`)
 
-- [ ] GitHub and Linear adapters report ignored trigger-state cards with each of their reasons; claim states keep returning label-gated cards only
-- [ ] A card whose harness cannot run on its sandbox target is reported as ignored and is never claimed
-- [ ] Moving a running card to `Ready` with its `Driver` left stops the run with a message naming `Ready` and "Driver present" (regression test)
-- [ ] The dispatcher status lists ignored cards with their reason, and `/api/boards` groups them by reason with counts
-- [ ] The Ignored column shows the groups folded, and expands to the cards with links to their card page
-- [ ] Adapter tests (`fetch` mocked) cover every reason; dispatcher tests cover the pre-claim check and the cancel message
+- [x] GitHub and Linear adapters report ignored trigger-state cards with each of their reasons; claim states keep returning label-gated cards only
+- [x] A card whose harness cannot run on its sandbox target is reported as ignored and is never claimed
+- [x] Moving a running card to `Ready` with its `Driver` left stops the run with a message naming `Ready` and "Driver present" (regression test)
+- [x] The dispatcher status lists ignored cards with their reason, and `/api/boards` groups them by reason with counts
+- [ ] The Ignored column shows the groups folded, and expands to the cards with links to their card page — unverified: typechecked and built; not exercised in a browser
+- [x] Adapter tests (`fetch` mocked) cover every reason; dispatcher tests cover the pre-claim check and the cancel message

@@ -4,10 +4,10 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done (merged into `feat/activity-dashboard`)
 
-- [ ] `GET /api/runs` returns run summaries newest first, and only the card's runs when filtered
-- [ ] The recent-runs table shows every column and links to each run and card
-- [ ] The card page lists the card's runs newest first and links to the board when the card has a URL
-- [ ] A card with no recorded run shows an empty state instead of an error
-- [ ] API tests cover ordering and filtering
+- [x] `GET /api/runs` returns run summaries newest first, and only the card's runs when filtered
+- [ ] The recent-runs table shows every column and links to each run and card — unverified: typechecked and built; API tested; not exercised in a browser
+- [x] The card page lists the card's runs newest first and links to the board when the card has a URL
+- [x] A card with no recorded run shows an empty state instead of an error
+- [x] API tests cover ordering and filtering

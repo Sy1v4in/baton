@@ -4,10 +4,10 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done (merged into `feat/activity-dashboard`)
 
-- [ ] Claude Code raw lines for Read, Edit, Write, Grep and Glob become tool events with their file or pattern
-- [ ] pi raw lines for its file tools become tool events the same way
-- [ ] Tools Sandcastle already types are not recorded twice
-- [ ] Unknown or malformed lines are ignored without failing the run
-- [ ] Parser tests use sample lines from each harness, in the existing harness test files
+- [x] Claude Code raw lines for Read, Edit, Write, Grep and Glob become tool events with their file or pattern
+- [x] pi raw lines for its file tools become tool events the same way
+- [x] Tools Sandcastle already types are not recorded twice
+- [x] Unknown or malformed lines are ignored without failing the run
+- [ ] Parser tests use sample lines from each harness, in the existing harness test files — unverified: samples derived from Sandcastle 0.14.0 parsers and pi docs, not captured from real runs

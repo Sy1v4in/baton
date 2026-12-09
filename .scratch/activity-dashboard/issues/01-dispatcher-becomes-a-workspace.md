@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done (merged into `feat/activity-dashboard`)
 
-- [ ] `npm start`, `npm run start:pi`, `npm test` and `npm run typecheck` work from the repository root as before
-- [ ] `.env` and `.env.pi` are still read from the repository root
-- [ ] Prompts, vendored skills and pi extensions are still found at run time (existing tests cover it, and a real start reaches "Watching ...")
-- [ ] README and ADR references to moved paths are updated
-- [ ] No behaviour change: the whole existing suite passes unchanged apart from import paths
+- [x] `npm start`, `npm run start:pi`, `npm test` and `npm run typecheck` work from the repository root as before
+- [x] `.env` and `.env.pi` are still read from the repository root
+- [ ] Prompts, vendored skills and pi extensions are still found at run time (existing tests cover it, and a real start reaches "Watching ...") — unverified: a real start was not run: no board credentials; modules load and startup stops at config
+- [x] README and ADR references to moved paths are updated
+- [x] No behaviour change: the whole existing suite passes unchanged apart from import paths

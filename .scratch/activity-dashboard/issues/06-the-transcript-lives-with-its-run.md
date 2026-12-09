@@ -4,10 +4,10 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done (merged into `feat/activity-dashboard`)
 
-- [ ] After a Claude Code run and after a pi run, the transcript is in the run's directory and nothing new is written under `~/.claude/projects` or `~/.pi/agent/sessions`
-- [ ] The stored transcript contains no injected secret value
-- [ ] `GET /api/runs/<run id>/transcript` serves it; a run without a transcript (still running, or a harness that produced none) answers clearly
-- [ ] The run page shows the transcript in a tab separate from the timeline
-- [ ] Harness tests cover the host session directory option for both harnesses
+- [ ] After a Claude Code run and after a pi run, the transcript is in the run's directory and nothing new is written under `~/.claude/projects` or `~/.pi/agent/sessions` — unverified: covered by harness tests on the host session dir options; no real Claude Code or pi run was made
+- [x] The stored transcript contains no injected secret value
+- [x] `GET /api/runs/<run id>/transcript` serves it; a run without a transcript (still running, or a harness that produced none) answers clearly
+- [x] The run page shows the transcript in a tab separate from the timeline
+- [x] Harness tests cover the host session directory option for both harnesses

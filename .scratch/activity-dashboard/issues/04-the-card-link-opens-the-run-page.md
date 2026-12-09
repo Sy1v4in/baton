@@ -6,12 +6,12 @@ Stack: React 19, Tailwind v4, shadcn/ui components added through its CLI, plain 
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done (merged into `feat/activity-dashboard`)
 
-- [ ] `GET /api/runs/<run id>` returns the run's metadata and timeline; an unknown id returns 404
-- [ ] `/runs/<run id>` renders the header and the timeline of a recorded run
-- [ ] The server listens on `127.0.0.1` only and refuses a foreign `Host` header
-- [ ] The dashboard keeps serving recorded runs while the dispatcher is stopped
-- [ ] `npm run dashboard` and `npm run dev` work from the repository root
-- [ ] API tests seed a temporary records directory with the writer, start the server on a free port and assert on the HTTP responses
-- [ ] The SPA typechecks and builds
+- [x] `GET /api/runs/<run id>` returns the run's metadata and timeline; an unknown id returns 404
+- [x] `/runs/<run id>` renders the header and the timeline of a recorded run
+- [x] The server listens on `127.0.0.1` only and refuses a foreign `Host` header
+- [x] The dashboard keeps serving recorded runs while the dispatcher is stopped
+- [x] `npm run dashboard` and `npm run dev` work from the repository root
+- [x] API tests seed a temporary records directory with the writer, start the server on a free port and assert on the HTTP responses
+- [x] The SPA typechecks and builds

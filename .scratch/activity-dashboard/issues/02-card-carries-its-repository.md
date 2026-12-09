@@ -4,10 +4,10 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done (merged into `feat/activity-dashboard`)
 
-- [ ] GitHub cards carry the repository of their issue
-- [ ] Linear cards carry the repository derived from the `REPO_PATH` origin remote (SSH and HTTPS remote URLs both parse)
-- [ ] Startup fails, naming the problem, when the origin remote is missing or unparseable
-- [ ] The in-memory board lets tests set a card's repository
-- [ ] Branch names and prompts are unchanged (`agent/<card-key>`)
+- [x] GitHub cards carry the repository of their issue
+- [x] Linear cards carry the repository derived from the `REPO_PATH` origin remote (SSH and HTTPS remote URLs both parse)
+- [x] Startup fails, naming the problem, when the origin remote is missing or unparseable
+- [x] The in-memory board lets tests set a card's repository
+- [x] Branch names and prompts are unchanged (`agent/<card-key>`)
