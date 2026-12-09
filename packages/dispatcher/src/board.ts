@@ -18,6 +18,8 @@ export type CardQuery = {
   claimStates: string[];
   /** The label gate. When set, a card without it is never dispatched. */
   label?: string;
+  /** The ids of the cards the dispatcher's agents work on: the listing says where each one went once it no longer qualifies. */
+  running?: string[];
 };
 
 /**
@@ -30,7 +32,16 @@ export type IgnoredReason = "no label gate" | "unwatched repository" | "Driver p
 export type IgnoredCard = Card & { reason: IgnoredReason };
 
 /** One poll of the board: the cards the dispatcher acts on, and the trigger-state cards it must leave alone. */
-export type CardListing = { cards: Card[]; ignored: IgnoredCard[] };
+export type CardListing = {
+  cards: Card[];
+  ignored: IgnoredCard[];
+  /**
+   * The running cards (`CardQuery.running`) found neither in `cards` nor in `ignored`, as they are now: moved to a
+   * state the dispatcher does not watch, or stripped of the label gate in their claim state. A card the board no
+   * longer has (deleted, removed from the project) is not in it.
+   */
+  departed: Card[];
+};
 
 /**
  * The whole contract between the dispatcher and a kanban.

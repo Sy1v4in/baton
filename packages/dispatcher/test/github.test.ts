@@ -193,6 +193,34 @@ describe("GitHubBoard", () => {
     expect(ignored).toEqual([]);
   });
 
+  it("reports where each running card went once it no longer qualifies, whatever its state", async () => {
+    const { board } = fakeGitHub({
+      ProjectFields: [projectFields],
+      ListItems: [
+        itemsPage([
+          issueItem({ number: 7, status: "In progress" }),
+          issueItem({ number: 8, status: "Done" }),
+          issueItem({ number: 9, status: "In progress", labels: [] }),
+          // Not running: a card in a state the dispatcher does not watch stays out of the listing.
+          issueItem({ number: 10, status: "Done" }),
+        ]),
+      ],
+    });
+
+    const { cards, departed } = await board.listCards({
+      triggerStates: ["Ready"],
+      claimStates: ["In progress"],
+      label: "ready-for-agent",
+      running: ["issue-7", "issue-8", "issue-9"],
+    });
+
+    expect(cards.map((card) => card.key)).toEqual(["7"]);
+    expect(departed.map((card) => [card.key, card.state, card.labels])).toEqual([
+      ["8", "Done", ["ready-for-agent"]],
+      ["9", "In progress", []],
+    ]);
+  });
+
   it("applies the dispatch predicate in every trigger state it is given", async () => {
     const { board } = fakeGitHub({
       ProjectFields: [projectFields],

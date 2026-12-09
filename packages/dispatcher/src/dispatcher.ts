@@ -115,7 +115,12 @@ export class Dispatcher {
   async tick(): Promise<void> {
     let listing: CardListing;
     try {
-      listing = await this.board.listCards({ triggerStates: this.triggerStates, claimStates: this.claimStates, label: this.config.label });
+      listing = await this.board.listCards({
+        triggerStates: this.triggerStates,
+        claimStates: this.claimStates,
+        label: this.config.label,
+        running: [...this.running.keys()],
+      });
     } catch (error) {
       // The status still says the dispatcher is alive, and why nothing moves; the caller reports the failure.
       const count = (this.pollFailure?.count ?? 0) + 1;
@@ -237,17 +242,31 @@ export class Dispatcher {
     await Promise.all([...this.running.values()].map((job) => job.done));
   }
 
-  /** Stops every agent whose card left its claim state, naming where it went and why the board ignores it there. */
-  private cancelMovedCards({ cards, ignored }: CardListing): void {
-    const cardsById = new Map<string, Card | IgnoredCard>([...cards, ...ignored].map((card) => [card.id, card]));
+  /**
+   * Stops every agent whose card no longer qualifies in its claim state, saying why: where the card went (and why the
+   * board ignores it there), or the label gate it lost.
+   */
+  private cancelMovedCards({ cards, ignored, departed }: CardListing): void {
+    const qualifying = new Map<string, Card | IgnoredCard>([...cards, ...ignored].map((card) => [card.id, card]));
+    const departedById = new Map(departed.map((card) => [card.id, card]));
     for (const [cardId, job] of this.running) {
       if (job.finishing || job.controller.signal.aborted) continue;
-      const card = cardsById.get(cardId);
-      if (card?.state === job.rule.claim) continue;
-      const why = card && "reason" in card ? ` (ignored: ${card.reason})` : "";
-      const where = card ? `"${card.state}"${why}` : "a state the dispatcher does not watch";
-      job.controller.abort(new Error(`card was moved to ${where}`));
+      const listed = qualifying.get(cardId);
+      if (listed?.state === job.rule.claim) continue;
+      job.controller.abort(new Error(this.whyStopped(listed ?? departedById.get(cardId), job.rule)));
     }
+  }
+
+  /** Why a running card's agent stops, from the card as the board lists it now (`undefined`: the board lost it). */
+  private whyStopped(card: Card | IgnoredCard | undefined, rule: Rule): string {
+    if (card === undefined) return "card left the states the dispatcher watches";
+    if (card.state !== rule.claim) {
+      const why = "reason" in card ? ` (ignored: ${card.reason})` : "";
+      return `card was moved to "${card.state}"${why}`;
+    }
+    const { label } = this.config;
+    if (label !== undefined && !card.labels.includes(label)) return `card in "${card.state}" no longer carries the label gate "${label}"`;
+    return `card in "${card.state}" no longer qualifies for the dispatcher`;
   }
 
   /**

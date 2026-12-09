@@ -149,6 +149,8 @@ export class GitHubBoard implements Board {
     const wantedRepo = `${this.owner}/${this.repo}`;
     const cards: Card[] = [];
     const ignored: IgnoredCard[] = [];
+    const departed: Card[] = [];
+    const running = new Set(query.running);
     let cursor: string | null = null;
     do {
       const data = await this.request<ItemsPayload>(LIST_ITEMS, {
@@ -162,7 +164,8 @@ export class GitHubBoard implements Board {
         if (!issue) continue;
         const state = item.status?.name ?? "";
         const trigger = query.triggerStates.includes(state);
-        if (!trigger && !query.claimStates.includes(state)) continue;
+        const watched = trigger || query.claimStates.includes(state);
+        if (!watched && !running.has(issue.id)) continue;
         const card: Card = {
           id: issue.id,
           key: String(issue.number),
@@ -176,8 +179,12 @@ export class GitHubBoard implements Board {
         const reason = missedCondition(card, query.label, wantedRepo);
         // In a claim state, only the dispatcher's own cards matter: an owned card there is its agent at work.
         const missed = trigger ? (reason ?? ownership(issue, item)) : reason;
-        if (missed) {
-          if (trigger) ignored.push({ ...card, reason: missed });
+        if (trigger && missed) {
+          ignored.push({ ...card, reason: missed });
+          continue;
+        }
+        if (!watched || missed) {
+          if (running.has(issue.id)) departed.push(card);
           continue;
         }
         this.itemIdByIssueId.set(issue.id, item.id);
@@ -185,7 +192,7 @@ export class GitHubBoard implements Board {
       }
       cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
     } while (cursor !== null);
-    return { cards, ignored };
+    return { cards, ignored, departed };
   }
 
   async moveCard(cardId: string, state: string): Promise<void> {

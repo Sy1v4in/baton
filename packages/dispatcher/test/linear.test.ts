@@ -90,6 +90,42 @@ describe("LinearBoard", () => {
     expect(ignored[0]).toMatchObject({ id: "id-MEN-3", title: "Title MEN-3", state: "Ready", repository: "acme/menu" });
   });
 
+  it("looks up the running cards the watched states no longer hold, to report where each one went", async () => {
+    const { board, calls } = fakeLinear({
+      ListIssues: [
+        issuesPage([{ identifier: "MEN-1", state: "In Progress" }], false),
+        issuesPage([], false),
+        issuesPage([{ identifier: "MEN-2", state: "Done" }, { identifier: "MEN-3", state: "In Progress", labels: [] }], false),
+      ],
+    });
+
+    const { cards, departed } = await board.listCards({
+      triggerStates: ["Ready"],
+      claimStates: ["In Progress"],
+      label: "agent",
+      running: ["id-MEN-1", "id-MEN-2", "id-MEN-3"],
+    });
+
+    expect(cards.map((card) => card.key)).toEqual(["MEN-1"]);
+    expect(departed.map((card) => [card.key, card.state, card.labels])).toEqual([
+      ["MEN-2", "Done", ["agent"]],
+      ["MEN-3", "In Progress", []],
+    ]);
+    expect(departed[0]).toMatchObject({ id: "id-MEN-2", repository: "acme/menu" });
+    expect(calls[2]?.variables.filter).toEqual({ team: { key: { eq: "MEN" } }, id: { in: ["id-MEN-2", "id-MEN-3"] } });
+  });
+
+  it("sends no lookup when every running card is still in a watched state", async () => {
+    const { board, calls } = fakeLinear({
+      ListIssues: [issuesPage([{ identifier: "MEN-1", state: "In Progress" }], false), issuesPage([], false)],
+    });
+
+    const { departed } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"], label: "agent", running: ["id-MEN-1"] });
+
+    expect(departed).toEqual([]);
+    expect(calls).toHaveLength(2);
+  });
+
   it("reads every watched state in one query when there is no label gate", async () => {
     const { board, calls } = fakeLinear({
       ListIssues: [issuesPage([{ identifier: "MEN-1", labels: [] }, { identifier: "MEN-2", state: "In Progress", labels: [] }], false)],

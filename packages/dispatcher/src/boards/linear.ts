@@ -69,31 +69,42 @@ export class LinearBoard implements Board {
   /**
    * The label gate is the only condition of the dispatch predicate Linear has (no ownership markers, one
    * repository). Claim states are read label-gated; trigger states are read whole, so the cards without the label
-   * come back as ignored instead of being filtered out by the API.
+   * come back as ignored instead of being filtered out by the API. A running card those queries miss is looked up
+   * by id, so the dispatcher can say where it went.
    */
-  async listCards({ triggerStates, claimStates, label }: CardQuery): Promise<CardListing> {
-    if (label === undefined) return { cards: await this.issues([...triggerStates, ...claimStates]), ignored: [] };
-    const claimed = claimStates.length > 0 ? await this.issues(claimStates, label) : [];
-    const triggered = triggerStates.length > 0 ? await this.issues(triggerStates) : [];
+  async listCards({ triggerStates, claimStates, label, running = [] }: CardQuery): Promise<CardListing> {
+    const { cards, ignored } = await this.watchedCards(triggerStates, claimStates, label);
+    const listed = new Set([...cards, ...ignored].map((card) => card.id));
+    const missing = running.filter((id) => !listed.has(id));
+    const departed = missing.length > 0 ? await this.issues({ id: { in: missing } }) : [];
+    return { cards, ignored, departed };
+  }
+
+  private async watchedCards(triggerStates: string[], claimStates: string[], label: string | undefined): Promise<Omit<CardListing, "departed">> {
+    if (label === undefined) return { cards: await this.issuesIn([...triggerStates, ...claimStates]), ignored: [] };
+    const claimed = claimStates.length > 0 ? await this.issuesIn(claimStates, label) : [];
+    const triggered = triggerStates.length > 0 ? await this.issuesIn(triggerStates) : [];
     const ignored: IgnoredCard[] = triggered
       .filter((card) => !card.labels.includes(label))
       .map((card) => ({ ...card, reason: "no label gate" }));
     return { cards: [...claimed, ...triggered.filter((card) => card.labels.includes(label))], ignored };
   }
 
-  /** The team's cards in `states`, carrying `label` when it is given, following every page. */
-  private async issues(states: string[], label?: string): Promise<Card[]> {
-    const filter: Record<string, unknown> = {
-      team: { key: { eq: this.teamKey } },
-      state: { name: { in: states } },
-    };
+  /** The team's cards in `states`, carrying `label` when it is given. */
+  private issuesIn(states: string[], label?: string): Promise<Card[]> {
+    const filter: Record<string, unknown> = { state: { name: { in: states } } };
     if (label !== undefined) filter.labels = { some: { name: { eq: label } } };
+    return this.issues(filter);
+  }
 
+  /** The team's cards matching `filter`, following every page. */
+  private async issues(filter: Record<string, unknown>): Promise<Card[]> {
+    const teamFilter = { team: { key: { eq: this.teamKey } }, ...filter };
     const cards: Card[] = [];
     let after: string | null = null;
     do {
       const data: { issues: { nodes: IssueNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } } =
-        await this.request(LIST_ISSUES, { filter, first: PAGE_SIZE, after });
+        await this.request(LIST_ISSUES, { filter: teamFilter, first: PAGE_SIZE, after });
       cards.push(...data.issues.nodes.map((issue) => toCard(issue, this.repository)));
       after = data.issues.pageInfo.hasNextPage ? data.issues.pageInfo.endCursor : null;
     } while (after !== null);
