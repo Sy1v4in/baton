@@ -1,9 +1,10 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { RecordsReader, RecordsWriter } from "@kanban-agents/dispatcher-records";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Card } from "../src/board.ts";
+import type { Card, CardQuery } from "../src/board.ts";
 import { InMemoryBoard } from "../src/boards/memory.ts";
 import { type AgentJob, type AgentOutcome, type AgentRunner, type Logger, type Publisher, Dispatcher } from "../src/dispatcher.ts";
 import type { DispatcherConfig, Rule } from "../src/rules.ts";
@@ -100,6 +101,7 @@ class ClaimBoard extends InMemoryBoard {
 }
 
 const BOARD_ID = "linear:MEN";
+const POLL_INTERVAL_MS = 30_000;
 const recordsDirs: string[] = [];
 afterEach(() => {
   for (const dir of recordsDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -121,6 +123,8 @@ type SetupOptions<B extends InMemoryBoard> = {
   records?: string;
   /** The values the records writer redacts from every run. */
   secrets?: string[];
+  /** The writer over `records`, to pin its process identity or its clock; `secrets` is then ignored. */
+  writer?: RecordsWriter;
   log?: Logger;
 };
 
@@ -129,8 +133,10 @@ function setup<B extends InMemoryBoard = InMemoryBoard>(cards: Card[], dispatche
   const runner = new ControlledRunner();
   const dir = options.records ?? recordsDir();
   const dispatcher = new Dispatcher(board, runner, dispatcherConfig, {
-    records: new RecordsWriter({ dir, secrets: options.secrets }),
+    records: options.writer ?? new RecordsWriter({ dir, secrets: options.secrets }),
     boardId: BOARD_ID,
+    repositories: ["acme/menu"],
+    pollIntervalMs: POLL_INTERVAL_MS,
     dashboardUrl: options.dashboardUrl,
     publisher: options.publisher,
     log: options.log ?? silent,
@@ -691,7 +697,10 @@ describe("Dispatcher records", () => {
     runner.runFor("1").finish(outcome("done", "Added the endpoint."));
     await dispatcher.idle();
 
-    expect(warnings).toEqual([expect.stringMatching(/^MEN-1: could not record the run: /)]);
+    expect(warnings).toEqual([
+      expect.stringMatching(/^MEN-1: could not record the run: /),
+      expect.stringMatching(/^could not record the dispatcher status: /),
+    ]);
     expect(board.comments.map((comment) => comment.markdown)).toEqual([
       "**Run started**\n**Driver:** `sonnet@claude`\n**Sandbox:** local",
       expect.stringContaining("Added the endpoint."),
@@ -739,5 +748,170 @@ describe("Dispatcher records", () => {
     await dispatcher.idle();
 
     expect((await reader.readRun("acme/menu/MEN-1/1"))?.run.outcome).toBe("blocked");
+  });
+});
+
+describe("Dispatcher status", () => {
+  it("records the board's status every tick: repositories, process, poll interval and slots", async () => {
+    const { reader, dispatcher } = setup([card("1"), card("2", { state: "Backlog" })], config({ maxConcurrent: 3 }));
+    const before = Date.now();
+
+    await dispatcher.tick();
+
+    const status = await reader.readStatus(BOARD_ID);
+    expect(status).toMatchObject({
+      boardId: BOARD_ID,
+      repositories: ["acme/menu"],
+      host: hostname(),
+      pid: process.pid,
+      pollIntervalMs: POLL_INTERVAL_MS,
+      slots: { used: 1, max: 3 },
+      baseFetch: "ok",
+    });
+    expect(Date.parse(status?.lastTickAt ?? "")).toBeGreaterThanOrEqual(before);
+    expect(status).not.toHaveProperty("lastPollFailure");
+  });
+
+  it("gives a running card its run, and a card left without a free slot the reason it waits", async () => {
+    const { reader, dispatcher } = setup([card("1"), card("2")], config({ maxConcurrent: 1 }));
+
+    await dispatcher.tick();
+
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toEqual([
+      { repository: "acme/menu", cardKey: "MEN-1", title: "Card 1", verdict: "running", runId: "acme/menu/MEN-1/1" },
+      { repository: "acme/menu", cardKey: "MEN-2", title: "Card 2", verdict: "waiting", reason: "no free slot" },
+    ]);
+  });
+
+  it("reports a failing base fetch, and the cards it holds back, until a fetch succeeds", async () => {
+    const { runner, reader, dispatcher } = setup([card("1"), card("2")]);
+    runner.refreshFailure = new Error("could not fetch the base branch origin/main: offline");
+
+    await dispatcher.tick();
+
+    expect(await reader.readStatus(BOARD_ID)).toMatchObject({
+      baseFetch: "failed",
+      verdicts: [
+        { cardKey: "MEN-1", verdict: "waiting", reason: "base fetch failing" },
+        { cardKey: "MEN-2", verdict: "waiting", reason: "base fetch failing" },
+      ],
+    });
+
+    runner.refreshFailure = undefined;
+    await dispatcher.tick();
+
+    expect(await reader.readStatus(BOARD_ID)).toMatchObject({
+      baseFetch: "ok",
+      verdicts: [{ cardKey: "MEN-1", verdict: "running" }, { cardKey: "MEN-2", verdict: "running" }],
+    });
+  });
+
+  it("records a failed poll with its message and how many polls failed in a row, until a poll succeeds", async () => {
+    class FlakyBoard extends InMemoryBoard {
+      failure?: Error;
+      override async listCards(query: CardQuery): Promise<Card[]> {
+        if (this.failure) throw this.failure;
+        return super.listCards(query);
+      }
+    }
+    const board = new FlakyBoard(STATES, [card("1")]);
+    const { reader, dispatcher } = setup([], config(), { board });
+    await dispatcher.tick();
+    board.failure = new Error("fetch failed");
+
+    await expect(dispatcher.tick()).rejects.toThrow("fetch failed");
+    await expect(dispatcher.tick()).rejects.toThrow("fetch failed");
+
+    const failing = await reader.readStatus(BOARD_ID);
+    expect(failing).toMatchObject({
+      lastPollFailure: { message: "fetch failed", count: 2 },
+      slots: { used: 1, max: 2 },
+      verdicts: [{ cardKey: "MEN-1", verdict: "running" }],
+    });
+    expect(Date.parse(failing?.lastPollFailure?.at ?? "")).not.toBeNaN();
+
+    board.failure = undefined;
+    await dispatcher.tick();
+
+    expect(await reader.readStatus(BOARD_ID)).not.toHaveProperty("lastPollFailure");
+  });
+
+  it("drops a finished run from the running cards at the next tick", async () => {
+    const { runner, reader, dispatcher } = setup([card("1")]);
+    await dispatcher.tick();
+
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+    await dispatcher.tick();
+
+    expect(await reader.readStatus(BOARD_ID)).toMatchObject({ slots: { used: 0, max: 2 }, verdicts: [] });
+  });
+});
+
+describe("Board guard", () => {
+  /** A live process on this host that is not the test's own. */
+  const otherLivePid = process.ppid;
+
+  /** A process id that was alive a moment ago and has exited. */
+  function deadPid(): number {
+    const { pid } = spawnSync(process.execPath, ["-e", ""]);
+    if (pid === undefined) throw new Error("could not spawn a short-lived process");
+    return pid;
+  }
+
+  /** A first dispatcher that ticked on the board `ageMs` ago, from process `pid` on `host`. */
+  async function watchedBy(dir: string, { pid, host = hostname(), ageMs = 0 }: { pid: number; host?: string; ageMs?: number }) {
+    const writer = new RecordsWriter({ dir, pid, host, now: () => new Date(Date.now() - ageMs) });
+    await setup([], config(), { records: dir, writer }).dispatcher.tick();
+  }
+
+  it("refuses a board whose status is fresh and was written by another live process on this host", async () => {
+    const dir = recordsDir();
+    await watchedBy(dir, { pid: otherLivePid });
+    const { board, runner, dispatcher } = setup([card("1")], config(), { records: dir });
+
+    await expect(dispatcher.takeBoard()).rejects.toThrow(
+      `board ${BOARD_ID} is already watched by process ${otherLivePid} on ${hostname()}`,
+    );
+    expect(board.card("1").state).toBe("Ready");
+    expect(runner.runs).toHaveLength(0);
+  });
+
+  it("takes a board whose status is older than two poll intervals, and records itself as its dispatcher", async () => {
+    const dir = recordsDir();
+    await watchedBy(dir, { pid: otherLivePid, ageMs: 2 * POLL_INTERVAL_MS + 1_000 });
+    const { reader, dispatcher } = setup([], config(), { records: dir });
+
+    await dispatcher.takeBoard();
+
+    expect(await reader.readStatus(BOARD_ID)).toMatchObject({ pid: process.pid, host: hostname(), slots: { used: 0, max: 2 } });
+  });
+
+  it("takes a board whose fresh status was written by a process that has exited", async () => {
+    const dir = recordsDir();
+    await watchedBy(dir, { pid: deadPid() });
+    const { reader, dispatcher } = setup([], config(), { records: dir });
+
+    await dispatcher.takeBoard();
+
+    expect((await reader.readStatus(BOARD_ID))?.pid).toBe(process.pid);
+  });
+
+  it("takes a board whose fresh status was written on another host, where it cannot tell whether the process lives", async () => {
+    const dir = recordsDir();
+    await watchedBy(dir, { pid: otherLivePid, host: "elsewhere.local" });
+    const { reader, dispatcher } = setup([], config(), { records: dir });
+
+    await dispatcher.takeBoard();
+
+    expect((await reader.readStatus(BOARD_ID))?.host).toBe(hostname());
+  });
+
+  it("takes a board no dispatcher has watched yet", async () => {
+    const { reader, dispatcher } = setup([]);
+
+    await dispatcher.takeBoard();
+
+    expect(await reader.readStatus(BOARD_ID)).toMatchObject({ boardId: BOARD_ID, verdicts: [] });
   });
 });

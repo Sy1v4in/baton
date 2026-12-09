@@ -1,4 +1,4 @@
-import type { NewEvent, RecordsWriter, RunClosing, RunHandle } from "@kanban-agents/dispatcher-records";
+import type { CardVerdict, DispatcherStatus, NewEvent, NewStatus, RecordsWriter, RunClosing, RunHandle } from "@kanban-agents/dispatcher-records";
 import type { Board, Card } from "./board.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
 
@@ -42,6 +42,10 @@ export type DispatcherOptions = {
   records: RecordsWriter;
   /** The board's id in the records, e.g. `linear:MEN` or `github:acme/projects/3`. */
   boardId: string;
+  /** The repositories the board's cards land in (`owner/repo`), named in the dispatcher status. */
+  repositories: string[];
+  /** How long the dispatcher waits between ticks; the dashboard judges its liveness from it. */
+  pollIntervalMs: number;
   /** The dashboard's base URL (`DASHBOARD_URL`). When set, every comment about a run ends with a link to its page. */
   dashboardUrl?: string;
   publisher?: Publisher;
@@ -49,6 +53,8 @@ export type DispatcherOptions = {
 };
 
 type RunningJob = {
+  /** The card as claimed: its key and title name the run in the dispatcher status. */
+  card: Card;
   rule: Rule;
   controller: AbortController;
   /** Set once the run is over, so the dispatcher's own state changes are not mistaken for a human move. */
@@ -65,6 +71,10 @@ type RunningJob = {
  */
 export class Dispatcher {
   private readonly running = new Map<string, RunningJob>();
+  /** The latest base fetch; the one at startup succeeded, or the dispatcher would not be running. */
+  private baseFetch: DispatcherStatus["baseFetch"] = "ok";
+  /** The latest of the polls failing in a row; cleared by the next successful poll. */
+  private pollFailure: DispatcherStatus["lastPollFailure"];
   private readonly ruleByTrigger: Map<string, Rule>;
   private readonly ruleByClaim: Map<string, Rule>;
   private readonly watchedStates: string[];
@@ -74,6 +84,8 @@ export class Dispatcher {
   private readonly config: DispatcherConfig;
   private readonly records: RecordsWriter;
   private readonly boardId: string;
+  private readonly repositories: string[];
+  private readonly pollIntervalMs: number;
   private readonly dashboardUrl: string | undefined;
   private readonly log: Logger;
 
@@ -83,6 +95,8 @@ export class Dispatcher {
     this.config = config;
     this.records = options.records;
     this.boardId = options.boardId;
+    this.repositories = options.repositories;
+    this.pollIntervalMs = options.pollIntervalMs;
     this.dashboardUrl = options.dashboardUrl;
     this.publisher = options.publisher;
     this.log = options.log ?? console;
@@ -92,11 +106,22 @@ export class Dispatcher {
   }
 
   async tick(): Promise<void> {
-    const cards = await this.board.listCards({ states: this.watchedStates, label: this.config.label });
+    let cards: Card[];
+    try {
+      cards = await this.board.listCards({ states: this.watchedStates, label: this.config.label });
+    } catch (error) {
+      // The status still says the dispatcher is alive, and why nothing moves; the caller reports the failure.
+      const count = (this.pollFailure?.count ?? 0) + 1;
+      this.pollFailure = { message: describe(error), count, at: new Date().toISOString() };
+      await this.writeStatus([]);
+      throw error;
+    }
+    this.pollFailure = undefined;
     this.cancelMovedCards(new Map(cards.map((card) => [card.id, card])));
 
     // Shared by every start of this tick, and only made when one happens: an idle tick never reaches the remote.
     let baseRefreshed: Promise<void> | undefined;
+    const waiting: CardVerdict[] = [];
     for (const card of cards) {
       if (this.running.has(card.id)) continue;
       try {
@@ -106,15 +131,66 @@ export class Dispatcher {
           continue;
         }
         const rule = this.ruleByTrigger.get(card.state);
-        if (rule && this.running.size < this.config.maxConcurrent) {
-          // A failed refresh leaves the card in its trigger state: no agent ever starts on stale code.
-          await (baseRefreshed ??= this.runner.refreshBase());
-          await this.start(card, rule);
+        if (!rule) continue;
+        if (this.running.size >= this.config.maxConcurrent) {
+          waiting.push(verdictOn(card, "waiting", { reason: "no free slot" }));
+          continue;
         }
+        try {
+          await (baseRefreshed ??= this.refreshBase());
+        } catch (error) {
+          // A failed refresh leaves the card in its trigger state: no agent ever starts on stale code.
+          waiting.push(verdictOn(card, "waiting", { reason: "base fetch failing" }));
+          throw error;
+        }
+        await this.start(card, rule);
       } catch (error) {
         // One card the board refuses to update must not starve the others; it is retried next tick.
         this.log.error(`${card.key}: ${describe(error)}`);
       }
+    }
+    await this.writeStatus(waiting);
+  }
+
+  /** Refreshes the base and remembers how it went: an idle tick keeps reporting the latest fetch. */
+  private async refreshBase(): Promise<void> {
+    try {
+      await this.runner.refreshBase();
+      this.baseFetch = "ok";
+    } catch (error) {
+      this.baseFetch = "failed";
+      throw error;
+    }
+  }
+
+  /**
+   * Called once at startup, before the first tick: refuses the board when another live dispatcher on this host
+   * watches it (ADR 0007), else records this dispatcher as the board's. Unlike a tick's status, a failure is fatal.
+   */
+  async takeBoard(): Promise<void> {
+    await this.records.takeBoard(this.status([]));
+  }
+
+  /** What the dispatcher sees now: its slots, its latest base fetch and poll failure, and the verdict on each card. */
+  private status(waiting: CardVerdict[]): NewStatus {
+    const running = [...this.running.values()].map((job) => verdictOn(job.card, "running", { runId: job.run?.id }));
+    return {
+      boardId: this.boardId,
+      repositories: this.repositories,
+      pollIntervalMs: this.pollIntervalMs,
+      slots: { used: this.running.size, max: this.config.maxConcurrent },
+      baseFetch: this.baseFetch,
+      ...definedOnly({ lastPollFailure: this.pollFailure }),
+      verdicts: [...running, ...waiting],
+    };
+  }
+
+  /** Replaces the board's dispatcher status with what this tick saw. Like the runs, it is only logged when it fails. */
+  private async writeStatus(waiting: CardVerdict[]): Promise<void> {
+    try {
+      await this.records.writeStatus(this.status(waiting));
+    } catch (error) {
+      this.log.warn(`could not record the dispatcher status: ${describe(error)}`);
     }
   }
 
@@ -151,7 +227,7 @@ export class Dispatcher {
   }
 
   private async start(card: Card, rule: Rule): Promise<void> {
-    const job: RunningJob = { rule, controller: new AbortController(), finishing: false, done: Promise.resolve() };
+    const job: RunningJob = { card, rule, controller: new AbortController(), finishing: false, done: Promise.resolve() };
     // Registered before the claim so the next tick never sees a claimed card without its job.
     this.running.set(card.id, job);
     const driver = `${rule.model}@${rule.harness}`;
@@ -322,6 +398,15 @@ export function formatOutcome(outcome: AgentOutcome, prUrl: string | null = null
 function formatRunStarted(runId: string | undefined, driver: string, target: SandboxTarget): string {
   const lines = [runId ? `**Run started:** \`${runId}\`` : "**Run started**", `**Driver:** \`${driver}\``, `**Sandbox:** ${target}`];
   return lines.join("\n");
+}
+
+function verdictOn(card: Card, verdict: CardVerdict["verdict"], details: Pick<CardVerdict, "reason" | "runId">): CardVerdict {
+  return { repository: card.repository, cardKey: card.key, title: card.title, verdict, ...definedOnly(details) };
+}
+
+/** The status is JSON: a field left undefined is left out rather than written as nothing. */
+function definedOnly<T extends object>(fields: T): Partial<T> {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>;
 }
 
 export function branchFor(cardKey: string): string {
