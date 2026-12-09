@@ -915,3 +915,95 @@ describe("Board guard", () => {
     expect(await reader.readStatus(BOARD_ID)).toMatchObject({ boardId: BOARD_ID, verdicts: [] });
   });
 });
+
+describe("Startup sweep", () => {
+  /** A previous dispatcher process on the board that started the agents of `cards` and died with them running. */
+  async function diedRunning(dir: string, cards: Card[]) {
+    const previous = setup(cards, config({ maxConcurrent: cards.length }), { records: dir });
+    await previous.dispatcher.tick();
+    return previous;
+  }
+
+  it("closes the runs a previous process left open as interrupted, whatever their card's state, with a timeline event", async () => {
+    const dir = recordsDir();
+    const previous = await diedRunning(dir, [card("1"), card("2")]);
+    await previous.board.moveCard("2", "Ready");
+    const { reader, dispatcher } = setup([], config(), { records: dir });
+
+    await dispatcher.takeBoard();
+
+    for (const id of ["acme/menu/MEN-1/1", "acme/menu/MEN-2/1"]) {
+      const recorded = await reader.readRun(id);
+      expect(recorded?.run).toMatchObject({ outcome: "interrupted", endedAt: expect.any(String) });
+      expect(recorded?.timeline.at(-1)).toMatchObject({
+        source: "dispatcher",
+        kind: "outcome",
+        text: "Interrupted: the dispatcher stopped while the run was open",
+      });
+    }
+  });
+
+  it("leaves the runs closed normally and the open runs of other boards untouched", async () => {
+    const dir = recordsDir();
+    const previous = await diedRunning(dir, [card("1")]);
+    previous.runner.runFor("1").finish(outcome("done"));
+    await previous.dispatcher.idle();
+    const otherBoard = await new RecordsWriter({ dir }).openRun({
+      repository: "acme/menu",
+      cardKey: "MEN-9",
+      cardTitle: "Card 9",
+      boardId: "github:acme/projects/3",
+      role: "builder",
+      harness: "claude",
+      model: "sonnet",
+      target: "local",
+      branch: "agent/men-9",
+    });
+    const before = await previous.reader.readRun("acme/menu/MEN-1/1");
+    const { reader, dispatcher } = setup([], config(), { records: dir });
+
+    await dispatcher.takeBoard();
+
+    expect(await reader.readRun("acme/menu/MEN-1/1")).toEqual(before);
+    expect((await reader.readRunRecord(otherBoard.id))?.outcome).toBeUndefined();
+  });
+
+  const STALE_CLAIM =
+    'No agent is working on this card (dispatcher restart or failed update). Work may exist on the branch. Move the card back to "Ready" to dispatch it again.';
+
+  it("links the stale-claim comment to the card's latest run, and closes nothing more", async () => {
+    const dir = recordsDir();
+    const previous = await diedRunning(dir, [card("1")]);
+    previous.runner.runFor("1").crash(new Error("out of memory"));
+    await previous.dispatcher.idle();
+    await previous.board.moveCard("1", "Ready");
+    await previous.dispatcher.tick();
+    const { board, reader, dispatcher } = setup([card("1", { state: "In Progress" })], config(), {
+      records: dir,
+      dashboardUrl: "http://localhost:4300",
+    });
+    await dispatcher.takeBoard();
+    const swept = await reader.readRun("acme/menu/MEN-1/2");
+
+    await dispatcher.tick();
+
+    expect(board.card("1").state).toBe("Blocked");
+    expect(board.comments.at(-1)?.markdown).toBe(`${STALE_CLAIM}\n\n[Open the run](http://localhost:4300/runs/acme/menu/MEN-1/2)`);
+    expect(await reader.readRun("acme/menu/MEN-1/2")).toEqual(swept);
+    expect((await reader.listRuns()).map((run) => run.outcome)).toEqual(["interrupted", "failed"]);
+  });
+
+  it("posts the stale-claim comment without a link when DASHBOARD_URL is not set or the card has no recorded run", async () => {
+    const dir = recordsDir();
+    await diedRunning(dir, [card("1")]);
+    const withoutUrl = setup([card("1", { state: "In Progress" })], config(), { records: dir });
+    const withoutRun = setup([card("2", { state: "In Progress" })], config(), { dashboardUrl: "http://localhost:4300" });
+    await withoutUrl.dispatcher.takeBoard();
+
+    await withoutUrl.dispatcher.tick();
+    await withoutRun.dispatcher.tick();
+
+    expect(withoutUrl.board.comments.at(-1)?.markdown).toBe(STALE_CLAIM);
+    expect(withoutRun.board.comments.at(-1)?.markdown).toBe(STALE_CLAIM);
+  });
+});
