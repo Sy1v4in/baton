@@ -55,6 +55,16 @@ async function getTranscript({ params, reader, response, log }: RouteContext): P
     sendError(response, 404, `no run ${id}`);
     return;
   }
+  if (found.run.outcome !== undefined && found.run.redactedWithRunSecrets !== true) {
+    // The run's own secrets (its IAP bearer) died with the dispatcher: its transcript may hold them in clear.
+    sendError(
+      response,
+      409,
+      `the transcript of run ${id} is withheld: the dispatcher stopped while the run was open, ` +
+        "so it was never redacted with the run's own secrets",
+    );
+    return;
+  }
   const body: RunTranscript =
     found.transcript !== null
       ? { status: "available", transcript: found.transcript }

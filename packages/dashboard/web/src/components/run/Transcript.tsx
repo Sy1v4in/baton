@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ApiRequestError } from "@/api/client";
 import { useTranscript } from "@/api/transcript";
 import { cn } from "@/lib/utils";
 
@@ -9,7 +10,11 @@ import { cn } from "@/lib/utils";
 export function Transcript({ id }: { id: string }) {
   const state = useTranscript(id);
   if (state.status === "loading") return <TranscriptBox muted>Loading the transcript…</TranscriptBox>;
-  if (state.status === "error") return <TranscriptBox error>Could not load the transcript: {state.error.message}</TranscriptBox>;
+  if (state.status === "error") {
+    // 409: the server withholds a transcript it cannot vouch is redacted, and says why.
+    if (state.error instanceof ApiRequestError && state.error.status === 409) return <TranscriptBox muted>{state.error.message}.</TranscriptBox>;
+    return <TranscriptBox error>Could not load the transcript: {state.error.message}</TranscriptBox>;
+  }
   switch (state.data.status) {
     case "running":
       return <TranscriptBox muted>The run is still going: its transcript is available once it is over.</TranscriptBox>;

@@ -43,6 +43,12 @@ export const runRecordSchema = z.object({
   commits: z.array(z.string()),
   pullRequestUrl: z.string().optional(),
   summary: z.string().optional(),
+  /**
+   * Set with `outcome`: whether the run's transcript and Sandcastle log were redacted with every secret of the run.
+   * False when the startup sweep closed it: the secrets the run added died with its process, so its files may hold
+   * them in clear. A closed run without it is treated the same way.
+   */
+  redactedWithRunSecrets: z.boolean().optional(),
 });
 export type RunRecord = z.infer<typeof runRecordSchema>;
 

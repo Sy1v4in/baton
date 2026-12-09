@@ -1,8 +1,9 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultRecordsDir, type NewRun, RecordsReader, RecordsWriter, type RunHandle } from "../src/index.ts";
+import { corruptRunRecord, readRunFile } from "../src/testing.ts";
 
 let dir: string;
 beforeEach(async () => {
@@ -46,8 +47,7 @@ describe("dispatcher records", () => {
     const writer = new RecordsWriter({ dir });
     const corrupt = await writer.openRun(newRun());
     await writer.openRun(newRun({ cardKey: "MEN-2" }));
-    // The one place a test touches the layout: nothing else can produce a corrupt run file.
-    await writeFile(join(corrupt.dir, "run.json"), "{ not json");
+    await corruptRunRecord(dir, corrupt.id);
     const unreadable: string[] = [];
     const reader = new RecordsReader({ dir, onUnreadableRun: (id) => unreadable.push(id) });
 
@@ -163,22 +163,24 @@ describe("a run's transcript", () => {
     await run.close({ outcome: "done" });
 
     expect((await new RecordsReader({ dir }).readTranscript(run.id))?.transcript).toBe('{"text":"main"}\n');
-    expect(await readFile(join(run.transcriptDir, subagent), "utf8")).toBe('{"text":"[redacted]"}\n');
+    expect(await readRunFile(dir, run.id, `transcript/${subagent}`)).toBe('{"text":"[redacted]"}\n');
   });
 
-  it("is redacted with the writer's secrets when the startup sweep closes its run as interrupted", async () => {
+  it("is redacted with the writer's secrets and withheld when the startup sweep closes its run as interrupted", async () => {
     const run = await new RecordsWriter({ dir, secrets: [secret] }).openRun(newRun());
-    await captureSession(run, "-repo/0b1c.jsonl", `{"text":"${secret}"}\n`);
+    run.addSecrets(["iap-bearer-abcdefgh"]);
+    await captureSession(run, "-repo/0b1c.jsonl", `{"text":"${secret} iap-bearer-abcdefgh"}\n`);
     await writeFile(run.sandcastleLog, `env ${secret}\n`);
 
     // The next dispatcher process: the run's own handle, and the secrets it added, are gone.
     await new RecordsWriter({ dir, secrets: [secret] }).closeOpenRuns("linear:MEN");
 
     expect(await new RecordsReader({ dir }).readTranscript(run.id)).toEqual({
-      run: expect.objectContaining({ outcome: "interrupted" }),
-      transcript: '{"text":"[redacted]"}\n',
+      run: expect.objectContaining({ outcome: "interrupted", redactedWithRunSecrets: false }),
+      transcript: null,
     });
-    expect(await readFile(run.sandcastleLog, "utf8")).toBe("env [redacted]\n");
+    expect(await readRunFile(dir, run.id, "transcript/-repo/0b1c.jsonl")).toBe('{"text":"[redacted] iap-bearer-abcdefgh"}\n');
+    expect(await readRunFile(dir, run.id, "sandcastle.log")).toBe("env [redacted]\n");
   });
 
   it("is removed rather than kept in clear when it cannot be redacted", async () => {
@@ -202,6 +204,6 @@ describe("a run's Sandcastle log", () => {
 
     await run.close({ outcome: "done" });
 
-    expect(await readFile(run.sandcastleLog, "utf8")).toBe("env [redacted] in [redacted]\n");
+    expect(await readRunFile(dir, run.id, "sandcastle.log")).toBe("env [redacted] in [redacted]\n");
   });
 });
