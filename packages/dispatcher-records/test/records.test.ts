@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -40,6 +40,19 @@ describe("dispatcher records", () => {
       "acme/menu/MEN-1/2",
       "acme/menu/MEN-1/1",
     ]);
+  });
+
+  it("skips a run whose records are unreadable when listing, and reports it", async () => {
+    const writer = new RecordsWriter({ dir });
+    const corrupt = await writer.openRun(newRun());
+    await writer.openRun(newRun({ cardKey: "MEN-2" }));
+    // The one place a test touches the layout: nothing else can produce a corrupt run file.
+    await writeFile(join(corrupt.dir, "run.json"), "{ not json");
+    const unreadable: string[] = [];
+    const reader = new RecordsReader({ dir, onUnreadableRun: (id) => unreadable.push(id) });
+
+    expect((await reader.listRuns()).map((run) => run.id)).toEqual(["acme/menu/MEN-2/1"]);
+    expect(unreadable).toEqual(["acme/menu/MEN-1/1"]);
   });
 
   it("lists no runs in a records directory the dispatcher has not written yet", async () => {

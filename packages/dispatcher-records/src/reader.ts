@@ -1,11 +1,13 @@
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { RUN_FILE, runDirOf, runsDir, TIMELINE_FILE } from "./layout.ts";
 import { type RunRecord, runRecordSchema, type TimelineEvent, timelineEventSchema } from "./schemas.ts";
 
 export type RecordsReaderOptions = {
   /** The records directory (`RECORDS_DIR`) the dispatcher writes. */
   dir: string;
+  /** Called with the run's id when listing skips a run whose records cannot be parsed. */
+  onUnreadableRun?: (id: string, error: Error) => void;
 };
 
 export type RunFilter = { repository?: string; cardKey?: string };
@@ -18,18 +20,28 @@ const NEWLINE = 0x0a;
 /** The dashboard's side of the records: read-only, and the only code besides the writer that knows the layout. */
 export class RecordsReader {
   private readonly dir: string;
+  private readonly onUnreadableRun: (id: string, error: Error) => void;
 
   constructor(options: RecordsReaderOptions) {
     this.dir = options.dir;
+    this.onUnreadableRun = options.onUnreadableRun ?? (() => {});
   }
 
-  /** Every recorded run matching `filter`, newest first. */
+  /** Every recorded run matching `filter`, newest first. A run whose records cannot be parsed is skipped and reported. */
   async listRuns(filter: RunFilter = {}): Promise<RunRecord[]> {
+    const root = runsDir(this.dir);
     const runs: RunRecord[] = [];
-    for (const runDir of await runDirs(runsDir(this.dir))) {
+    for (const runDir of await runDirs(root)) {
       const raw = await readOrNull(join(runDir, RUN_FILE));
       if (raw === null) continue;
-      const run = runRecordSchema.parse(JSON.parse(raw));
+      let run: RunRecord;
+      try {
+        run = runRecordSchema.parse(JSON.parse(raw));
+      } catch (error) {
+        // One corrupt file must not hide every other run.
+        this.onUnreadableRun(relative(root, runDir).split(sep).join("/"), error as Error);
+        continue;
+      }
       if (filter.repository !== undefined && run.repository !== filter.repository) continue;
       if (filter.cardKey !== undefined && run.cardKey !== filter.cardKey) continue;
       runs.push(run);
