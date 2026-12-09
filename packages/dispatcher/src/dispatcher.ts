@@ -161,7 +161,13 @@ export class Dispatcher {
           waiting.push(verdictOn(card, "waiting", { reason: "base fetch failing" }));
           throw error;
         }
-        await this.start(card, rule, target);
+        try {
+          await this.start(card, rule, target);
+        } catch (error) {
+          // Still in its trigger state, and retried next tick: it waits, for a board that accepts the claim.
+          waiting.push(verdictOn(card, "waiting", { reason: `claim failed: ${firstLine(describe(error))}` }));
+          throw error;
+        }
       } catch (error) {
         // One card the board refuses to update must not starve the others; it is retried next tick.
         this.log.error(`${card.key}: ${describe(error)}`);
@@ -461,4 +467,9 @@ export function branchFor(cardKey: string): string {
 
 function describe(value: unknown): string {
   return value instanceof Error ? value.message : String(value);
+}
+
+/** A verdict's reason is one line on a panel: an error's first line says what went wrong. */
+function firstLine(text: string): string {
+  return text.split("\n", 1)[0] ?? "";
 }
