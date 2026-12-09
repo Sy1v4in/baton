@@ -4,6 +4,7 @@ import type { DispatcherConfig, Rule } from "./rules.ts";
 import { HARNESS_MODULES } from "./harnesses/index.ts";
 import type { Harness, HarnessName } from "./harnesses/harness.ts";
 import { type ModelAccess, modelAccessFromEnv } from "./model-access.ts";
+import type { GitRunner } from "./git.ts";
 
 const promptPath = (name: string) => fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
 
@@ -122,4 +123,27 @@ function positiveInt(env: NodeJS.ProcessEnv, key: string, fallback?: number): nu
   const value = Number(raw);
   if (!Number.isInteger(value) || value <= 0) throw new Error(`${key} must be a positive integer, got "${raw}"`);
   return value;
+}
+
+/** `git@host:owner/repo.git`, the scp-like SSH form git accepts without a scheme. */
+const SCP_LIKE_REMOTE = /^[^@/\s]+@[^:/\s]+:(?<path>[^\s]+)$/;
+/** `https://host/owner/repo.git`, `ssh://git@host/owner/repo.git` and other scheme URLs. */
+const URL_REMOTE = /^[a-z][a-z0-9+.-]*:\/\/[^/\s]+\/(?<path>[^\s]+)$/i;
+const OWNER_REPO_PATH = /^\/?(?<owner>[^/]+)\/(?<repo>[^/]+?)(?:\.git)?\/?$/;
+
+/**
+ * The `owner/repo` of the checkout's origin remote. A Linear card carries no repository of its own,
+ * so its work lands in the repository REPO_PATH was cloned from.
+ */
+export async function originRepository(runGit: GitRunner): Promise<string> {
+  let url: string;
+  try {
+    url = (await runGit(["remote", "get-url", "origin"])).trim();
+  } catch (error) {
+    throw new Error(`could not read the origin remote of REPO_PATH: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const path = (SCP_LIKE_REMOTE.exec(url) ?? URL_REMOTE.exec(url))?.groups?.path ?? "";
+  const match = OWNER_REPO_PATH.exec(path);
+  if (!match?.groups) throw new Error(`the origin remote of REPO_PATH does not name an owner/repo repository: ${url}`);
+  return `${match.groups.owner}/${match.groups.repo}`;
 }
