@@ -13,7 +13,14 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env packages/dispatcher/src/main.ts",
     "start:pi": "node --env-file-if-exists=.env --env-file-if-exists=.env.pi packages/dispatcher/src/main.ts",
+    "dashboard": "npm run build && npm run dashboard:serve",
+    "dashboard:serve": "node --env-file-if-exists=.env packages/dashboard/server/main.ts",
+    "dev": "concurrently --names dispatcher,dashboard,vite --prefix-colors magenta,cyan,yellow \"npm start\" \"node --env-file-if-exists=.env --watch packages/dashboard/server/main.ts\" \"npm run dev -w @kanban-agents/dashboard\"",
+    "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
   }
 }

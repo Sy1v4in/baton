@@ -1,0 +1,24 @@
+import type { RunOutcome } from "../../../../shared/runs.ts";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+
+const OUTCOME_TONE: Record<RunOutcome, string> = {
+  done: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+  blocked: "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  failed: "bg-red-500/10 text-red-700 dark:text-red-400",
+  stopped: "bg-muted text-muted-foreground",
+  interrupted: "bg-violet-500/10 text-violet-700 dark:text-violet-400",
+};
+
+/** The run outcome, or `running` for a run the dispatcher has not closed. */
+export function RunOutcomeBadge({ outcome }: { outcome: RunOutcome | undefined }) {
+  if (outcome === undefined) {
+    return (
+      <Badge className="bg-sky-500/10 text-sky-700 dark:text-sky-400">
+        <span className="size-1.5 animate-pulse rounded-full bg-sky-500" />
+        running
+      </Badge>
+    );
+  }
+  return <Badge className={cn(OUTCOME_TONE[outcome])}>{outcome}</Badge>;
+}

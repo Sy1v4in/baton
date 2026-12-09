@@ -1,0 +1,5 @@
+import type { Route } from "../http.ts";
+import { runRoutes } from "./runs.ts";
+
+/** Every API route. One module per route group; add a group by spreading its routes here. */
+export const apiRoutes: Route[] = [...runRoutes];
