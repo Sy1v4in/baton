@@ -45,8 +45,40 @@ describe("GET /api/boards", () => {
         liveness: "alive",
         running: [{ repository: "acme/menu", cardKey: "MEN-1", title: "Add the endpoint", verdict: "running", runId: "acme/menu/MEN-1/1" }],
         waiting: [{ repository: "acme/menu", cardKey: "MEN-2", title: "Fix the menu", verdict: "waiting", reason: "no free slot" }],
+        ignored: [],
       },
     ]);
+  });
+
+  it("groups the ignored cards by reason, with their count, reasons in alphabetical order", async () => {
+    const server = await dashboard({ now: () => TICK + 1_000 });
+    const ignored = (cardKey: string, reason: string) =>
+      ({ repository: "acme/menu", cardKey, title: `Card ${cardKey}`, verdict: "ignored", reason }) as const;
+    await dispatcherAt(server, () => TICK).writeStatus(
+      newStatus({
+        verdicts: [
+          { repository: "acme/menu", cardKey: "MEN-1", title: "Card MEN-1", verdict: "waiting", reason: "no free slot" },
+          ignored("MEN-2", "no label gate"),
+          ignored("MEN-3", "Driver present"),
+          ignored("MEN-4", "no label gate"),
+          ignored("MEN-5", "sandbox target not supported by the rule's harness"),
+          ignored("MEN-6", "no label gate"),
+        ],
+      }),
+    );
+
+    const [board] = (await (await server.get("/api/boards")).json()).boards;
+
+    expect(board.ignored).toEqual([
+      { reason: "Driver present", count: 1, cards: [ignored("MEN-3", "Driver present")] },
+      { reason: "no label gate", count: 3, cards: [ignored("MEN-2", "no label gate"), ignored("MEN-4", "no label gate"), ignored("MEN-6", "no label gate")] },
+      {
+        reason: "sandbox target not supported by the rule's harness",
+        count: 1,
+        cards: [ignored("MEN-5", "sandbox target not supported by the rule's harness")],
+      },
+    ]);
+    expect(board.waiting.map((card: { cardKey: string }) => card.cardKey)).toEqual(["MEN-1"]);
   });
 
   it("reports a board as stale once two poll intervals pass without a tick", async () => {

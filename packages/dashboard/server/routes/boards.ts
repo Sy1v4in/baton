@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { type DispatcherStatus, isStale, type RecordsReader } from "@kanban-agents/dispatcher-records";
-import type { BoardStatus, BoardsResponse } from "../../shared/boards.ts";
+import { type CardVerdict, type DispatcherStatus, isStale, type RecordsReader } from "@kanban-agents/dispatcher-records";
+import type { BoardStatus, BoardsResponse, IgnoredGroup } from "../../shared/boards.ts";
 import { type Route, type RouteContext, sendError, sendJson } from "../http.ts";
 
 /** How long a browser waits before reconnecting a dropped stream. */
@@ -22,7 +22,20 @@ function boardStatus({ verdicts, ...status }: DispatcherStatus, nowMs: number): 
     liveness: isStale(status, nowMs) ? "stale" : "alive",
     running: verdicts.filter((card) => card.verdict === "running"),
     waiting: verdicts.filter((card) => card.verdict === "waiting"),
+    ignored: byReason(verdicts.filter((card) => card.verdict === "ignored")),
   };
+}
+
+/** One group per reason, in alphabetical order so a panel's groups never swap places between ticks. */
+function byReason(cards: CardVerdict[]): IgnoredGroup[] {
+  const groups = new Map<string, CardVerdict[]>();
+  for (const card of cards) {
+    const reason = card.reason ?? "no reason given";
+    groups.set(reason, [...(groups.get(reason) ?? []), card]);
+  }
+  return [...groups]
+    .sort(([a], [b]) => a.localeCompare(b, "en"))
+    .map(([reason, grouped]) => ({ reason, count: grouped.length, cards: grouped }));
 }
 
 async function getBoards({ reader, response, now, log }: RouteContext): Promise<void> {
