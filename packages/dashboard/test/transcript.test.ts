@@ -45,6 +45,24 @@ describe("GET /api/runs/<run id>/transcript", () => {
     expect(await response.json()).toEqual({ status: "none" });
   });
 
+  it("withholds the transcript of a run closed as interrupted, which was never redacted with the run's own secrets", async () => {
+    const server = await dashboard();
+    const run = await server.writer.openRun(newRun());
+    run.addSecrets(["iap-bearer-for-run-1"]);
+    await captureSession(run, '{"env":"iap-bearer-for-run-1"}\n');
+    // The dispatcher died with the run open; the next one closes it, without the secrets the run had added.
+    await server.writer.closeOpenRuns("linear:MEN");
+
+    const response = await server.get("/api/runs/acme/menu/MEN-1/1/transcript");
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error:
+        "the transcript of run acme/menu/MEN-1/1 is withheld: the dispatcher stopped while the run was open, " +
+        "so it was never redacted with the run's own secrets",
+    });
+  });
+
   it("answers 404 for a run that is not recorded", async () => {
     const server = await dashboard();
 

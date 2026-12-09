@@ -31,6 +31,9 @@ export type RunEventName = "timeline" | "closed" | "failed";
  * - `available`: the run is over and its harness left a transcript.
  * - `running`: the run is still open; its transcript is redacted, then served, once it closes.
  * - `none`: the run is over and its harness produced no transcript (it never started, or crashed first).
+ *
+ * A run the startup sweep closed (`redactedWithRunSecrets` false) answers 409 with an `ApiError` instead: its
+ * transcript was never redacted with the run's own secrets, so it is never served.
  */
 export type RunTranscript = { status: "available"; transcript: string } | { status: "running" } | { status: "none" };
 

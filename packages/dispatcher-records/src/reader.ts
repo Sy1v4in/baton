@@ -95,13 +95,14 @@ export class RecordsReader {
 
   /**
    * A run's metadata and its transcript (the harness's session file, redacted), or null when no such run is
-   * recorded. The transcript is null while the run is open, since the writer redacts it only when the run
-   * closes, and when the harness produced none.
+   * recorded. The transcript is null when it was not redacted with the run's own secrets: while the run is open
+   * (the writer redacts it only when the run closes) and when the startup sweep closed it (`redactedWithRunSecrets`).
+   * It is null too when the harness produced none.
    */
   async readTranscript(id: string): Promise<{ run: RunRecord; transcript: string | null } | null> {
     const run = await this.readRunRecord(id);
     if (run === null) return null;
-    if (run.outcome === undefined) return { run, transcript: null };
+    if (run.outcome === undefined || run.redactedWithRunSecrets !== true) return { run, transcript: null };
     const files = await sessionFiles(join(runDirOf(this.dir, id)!, TRANSCRIPT_DIR));
     if (files.length === 0) return { run, transcript: null };
     const contents = await Promise.all(files.map((file) => readFile(file, "utf8")));

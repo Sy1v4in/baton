@@ -38,7 +38,7 @@ const INTERRUPTED = "Interrupted: the dispatcher stopped while the run was open"
 export type NewStatus = Omit<DispatcherStatus, "host" | "pid" | "lastTickAt">;
 
 /** What the dispatcher knows about a run when it claims the card. */
-export type NewRun = Omit<RunRecord, "id" | "n" | "startedAt" | "endedAt" | "outcome" | "commits" | "pullRequestUrl" | "summary">;
+export type NewRun = Omit<RunRecord, "id" | "n" | "startedAt" | "endedAt" | "outcome" | "commits" | "pullRequestUrl" | "summary" | "redactedWithRunSecrets">;
 
 /** A timeline event as its author sees it; the handle stamps the time. */
 export type NewEvent = Omit<TimelineEvent, "at">;
@@ -133,7 +133,7 @@ export class RecordsWriter {
       await appendFile(join(runDir, TIMELINE_FILE), `${JSON.stringify(event)}\n`);
       // As at any closure, before the outcome: only the startup secrets are known, the run's own died with it.
       await redactRunFiles(runDir, new Redactor(this.secrets));
-      const record = runRecordSchema.parse({ ...run, outcome: "interrupted", endedAt: at, summary: INTERRUPTED });
+      const record = runRecordSchema.parse({ ...run, outcome: "interrupted", endedAt: at, summary: INTERRUPTED, redactedWithRunSecrets: false });
       await writeAtomically(join(runDir, RUN_FILE), record);
       closed.push(record);
     }
@@ -234,7 +234,7 @@ export class RunHandle {
   async close(closing: RunClosing): Promise<void> {
     if (this.record.outcome !== undefined) throw new Error(`run ${this.id} is already closed`);
     const given = Object.fromEntries(Object.entries(closing).filter(([, value]) => value !== undefined));
-    this.record = runRecordSchema.parse({ ...this.record, ...given, endedAt: new Date().toISOString() });
+    this.record = runRecordSchema.parse({ ...this.record, ...given, endedAt: new Date().toISOString(), redactedWithRunSecrets: true });
     await this.enqueue(async () => {
       await redactRunFiles(this.dir, this.redactor);
       await this.writeRecord();
