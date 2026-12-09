@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { BoardsResponse } from "../../../shared/boards.ts";
 
-export const boardsEventsPath = "/api/boards/events";
+const boardsEventsPath = "/api/boards/events";
 
 export type BoardsState =
   | { status: "connecting" }

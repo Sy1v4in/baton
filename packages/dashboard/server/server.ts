@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { RecordsReader } from "@kanban-agents/dispatcher-records";
-import { matchPath, type Route, sendError } from "./http.ts";
+import { matchPath, type Route, sendError, unreadableRun } from "./http.ts";
 import { apiRoutes } from "./routes/index.ts";
 import { serveSpa } from "./spa.ts";
 
@@ -35,7 +35,7 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
   const reader = new RecordsReader({
     dir: options.recordsDir,
     // Listings leave the run out; its own page answers 500 (routes/runs.ts) with the same log line.
-    onUnreadableRun: (id, error) => log(`run ${id}: unreadable records: ${error.message}`),
+    onUnreadableRun: (id, error) => unreadableRun(log, id, error),
   });
   const now = options.now ?? Date.now;
   const followIntervalMs = options.followIntervalMs ?? 500;

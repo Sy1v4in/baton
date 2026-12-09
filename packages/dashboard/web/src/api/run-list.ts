@@ -4,7 +4,7 @@ import { type ApiState, useApi } from "./client.ts";
 /** Which runs to list: all of them, or one card's (both fields set). */
 export type RunListFilter = { repository?: string; cardKey?: string };
 
-export function runListPath(filter: RunListFilter = {}): string {
+function runListPath(filter: RunListFilter = {}): string {
   const query = new URLSearchParams();
   if (filter.repository !== undefined) query.set("repository", filter.repository);
   if (filter.cardKey !== undefined) query.set("cardKey", filter.cardKey);

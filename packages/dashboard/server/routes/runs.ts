@@ -1,6 +1,6 @@
-import { type DispatcherStatus, isStale, type RecordsReader, type RunRecord } from "@kanban-agents/dispatcher-records";
+import { type DispatcherStatus, isStale, type RecordsReader, type RunRecord, runIdOf } from "@kanban-agents/dispatcher-records";
 import type { RunDetail, RunList, RunTranscript } from "../../shared/runs.ts";
-import { type Route, type RouteContext, sendError, sendJson } from "../http.ts";
+import { type Route, type RouteContext, sendError, sendJson, unreadableRun } from "../http.ts";
 
 /** A run id is `<owner>/<repo>/<card-key>/<n>`: four path segments. */
 const RUN = "/api/runs/:owner/:repo/:cardKey/:n";
@@ -11,8 +11,9 @@ export const runRoutes: Route[] = [
   { method: "GET", path: `${RUN}/transcript`, handle: getTranscript },
 ];
 
-export function runIdOf(params: Record<string, string>): string {
-  return `${params.owner}/${params.repo}/${params.cardKey}/${params.n}`;
+/** The run id a run route names; the reader refuses a malformed one (it finds no run). */
+export function runIdOfParams(params: Record<string, string>): string {
+  return runIdOf(`${params.owner}/${params.repo}`, params.cardKey ?? "", params.n ?? "");
 }
 
 /** `?repository=<owner/repo>&cardKey=<card-key>`, each optional: both name one card. */
@@ -23,14 +24,12 @@ async function listRuns({ url, reader, response }: RouteContext): Promise<void> 
 }
 
 async function getRun({ params, reader, response, log, now }: RouteContext): Promise<void> {
-  const id = runIdOf(params);
+  const id = runIdOfParams(params);
   let recorded: Awaited<ReturnType<RecordsReader["readRun"]>>;
   try {
     recorded = await reader.readRun(id);
   } catch (error) {
-    // The reader refuses a run file it cannot parse: name the run, keep serving the others.
-    log(`run ${id}: unreadable records: ${(error as Error).message}`);
-    sendError(response, 500, `the records of run ${id} are unreadable`);
+    sendJson(response, 500, unreadableRun(log, id, error));
     return;
   }
   if (recorded === null) {
@@ -42,13 +41,12 @@ async function getRun({ params, reader, response, log, now }: RouteContext): Pro
 }
 
 async function getTranscript({ params, reader, response, log }: RouteContext): Promise<void> {
-  const id = runIdOf(params);
+  const id = runIdOfParams(params);
   let found: Awaited<ReturnType<RecordsReader["readTranscript"]>>;
   try {
     found = await reader.readTranscript(id);
   } catch (error) {
-    log(`run ${id}: unreadable records: ${(error as Error).message}`);
-    sendError(response, 500, `the records of run ${id} are unreadable`);
+    sendJson(response, 500, unreadableRun(log, id, error));
     return;
   }
   if (found === null) {
