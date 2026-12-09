@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Board } from "../src/board.ts";
 import { LinearBoard } from "../src/boards/linear.ts";
 
 type Call = { query: string; variables: Record<string, unknown>; authorization: string | null };
@@ -86,6 +87,12 @@ describe("LinearBoard", () => {
     await board.comment("id-MEN-1", "All tests pass.", "builder");
 
     expect(calls[0]?.variables).toEqual({ issueId: "id-MEN-1", body: "**[agent:builder]**\n\nAll tests pass." });
+  });
+
+  it("has no claim step of its own: the dispatcher's \"Run started\" comment names the driver", () => {
+    const board: Board = fakeLinear({}).board;
+
+    expect(board.claim).toBeUndefined();
   });
 
   it("surfaces GraphQL errors", async () => {

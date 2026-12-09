@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import type { BaseRef } from "./base.ts";
-import type { AgentJob, AgentOutcome, AgentRunner } from "./dispatcher.ts";
+import { type AgentJob, type AgentOutcome, type AgentRunner, branchFor } from "./dispatcher.ts";
 import type { Harness, HarnessName, SandboxExtras } from "./harnesses/harness.ts";
 import type { Rule, SandboxTarget } from "./rules.ts";
 import { defaultSkillsPath, loadManifest } from "./skills.ts";
@@ -103,10 +103,6 @@ export class SandcastleRunner implements AgentRunner {
       await prepared.dispose();
     }
   }
-}
-
-export function branchFor(cardKey: string): string {
-  return `agent/${cardKey.toLowerCase()}`;
 }
 
 export const defaultSandboxes: SandboxFactories = {
