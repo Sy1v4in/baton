@@ -9,11 +9,21 @@ import { cardKeySchema, repositorySchema } from "./schemas.ts";
  * runs/<owner>/<repo>/<card-key>/<n>/run.json        metadata, rewritten on open and close
  * runs/<owner>/<repo>/<card-key>/<n>/timeline.jsonl  one event per line, append-only
  * runs/<owner>/<repo>/<card-key>/<n>/sandcastle.log   Sandcastle's own log of the run
+ * status/<board-id>.json                             one board's dispatcher status, rewritten every tick
  * ```
  */
 export const RUN_FILE = "run.json";
 export const TIMELINE_FILE = "timeline.jsonl";
 export const SANDCASTLE_LOG_FILE = "sandcastle.log";
+
+export function statusDir(root: string): string {
+  return join(root, "status");
+}
+
+/** A board id holds `:` and `/` (`github:acme/projects/3`): encoded, it is a single file name that cannot escape. */
+export function statusFile(root: string, boardId: string): string {
+  return join(statusDir(root), `${encodeURIComponent(boardId)}.json`);
+}
 
 /** `$XDG_DATA_HOME/kanban-agents`, else `~/.local/share/kanban-agents`: outside any repository, so a `git clean` keeps it. */
 export function defaultRecordsDir(env: NodeJS.ProcessEnv = process.env): string {

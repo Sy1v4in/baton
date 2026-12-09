@@ -1,8 +1,18 @@
-import { appendFile, mkdir, readdir, rename, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
-import { cardDir, RUN_FILE, runId, SANDCASTLE_LOG_FILE, TIMELINE_FILE } from "./layout.ts";
+import { cardDir, RUN_FILE, runId, SANDCASTLE_LOG_FILE, statusDir, statusFile, TIMELINE_FILE } from "./layout.ts";
+import { isStale } from "./liveness.ts";
 import { Redactor } from "./redaction.ts";
-import { type RunOutcome, type RunRecord, runRecordSchema, type TimelineEvent, timelineEventSchema } from "./schemas.ts";
+import {
+  type DispatcherStatus,
+  dispatcherStatusSchema,
+  type RunOutcome,
+  type RunRecord,
+  runRecordSchema,
+  type TimelineEvent,
+  timelineEventSchema,
+} from "./schemas.ts";
 
 export type RecordsWriterOptions = {
   /** The records directory (`RECORDS_DIR`). Created on first write. */
@@ -12,7 +22,16 @@ export type RecordsWriterOptions = {
    * A run adds the ones it injects into its sandbox with `RunHandle.addSecrets`.
    */
   secrets?: string[];
+  /** The machine named in every dispatcher status; this one by default. */
+  host?: string;
+  /** The process named in every dispatcher status; this one by default. */
+  pid?: number;
+  /** The clock stamping each dispatcher status; the system clock by default. */
+  now?: () => Date;
 };
+
+/** A dispatcher status as the dispatcher sees it; the writer stamps its process and the tick time. */
+export type NewStatus = Omit<DispatcherStatus, "host" | "pid" | "lastTickAt">;
 
 /** What the dispatcher knows about a run when it claims the card. */
 export type NewRun = Omit<RunRecord, "id" | "n" | "startedAt" | "endedAt" | "outcome" | "commits" | "pullRequestUrl" | "summary">;
@@ -36,10 +55,61 @@ export type RunClosing = {
 export class RecordsWriter {
   private readonly dir: string;
   private readonly secrets: string[];
+  private readonly host: string;
+  private readonly pid: number;
+  private readonly now: () => Date;
 
   constructor(options: RecordsWriterOptions) {
     this.dir = options.dir;
     this.secrets = options.secrets ?? [];
+    this.host = options.host ?? hostname();
+    this.pid = options.pid ?? process.pid;
+    this.now = options.now ?? (() => new Date());
+  }
+
+  /**
+   * Becomes the board's dispatcher (ADR 0007): refuses the board while its status is fresh and was written by another
+   * live process on this host, else writes `status` as the board's first status from this process. A status written
+   * on another host is taken over: whether its process lives cannot be told from here.
+   */
+  async takeBoard(status: NewStatus): Promise<void> {
+    const current = await this.readStatus(status.boardId);
+    if (
+      current !== null &&
+      current.host === this.host &&
+      current.pid !== this.pid &&
+      !isStale(current, this.now().getTime()) &&
+      isAlive(current.pid)
+    ) {
+      throw new Error(
+        `board ${status.boardId} is already watched by process ${current.pid} on ${current.host} ` +
+          `(last tick at ${current.lastTickAt}): stop it, or wait until its status is stale`,
+      );
+    }
+    await this.writeStatus(status);
+  }
+
+  /** Replaces the board's dispatcher status, stamped with this process and the current time. */
+  async writeStatus(status: NewStatus): Promise<void> {
+    const record = dispatcherStatusSchema.parse({ ...status, host: this.host, pid: this.pid, lastTickAt: this.now().toISOString() });
+    await mkdir(statusDir(this.dir), { recursive: true });
+    await writeAtomically(statusFile(this.dir, record.boardId), record);
+  }
+
+  /** The board's status, or null when there is none or it cannot be parsed: an unreadable status guards nothing. */
+  private async readStatus(boardId: string): Promise<DispatcherStatus | null> {
+    let raw: string;
+    try {
+      raw = await readFile(statusFile(this.dir, boardId), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+    try {
+      return dispatcherStatusSchema.parse(JSON.parse(raw));
+    } catch {
+      return null;
+    }
   }
 
   /** Opens the card's next run: `<n>` is one more than the highest run already recorded for the card. */
@@ -128,13 +198,26 @@ export class RunHandle {
     return done;
   }
 
-  /** Written to a temporary file then renamed, so a reader never sees half a record. */
   private async writeRecord(): Promise<void> {
-    const file = join(this.dir, RUN_FILE);
-    const tmp = `${file}.tmp`;
-    await writeFile(tmp, `${JSON.stringify(this.record, null, 2)}\n`);
-    await rename(tmp, file);
+    await writeAtomically(join(this.dir, RUN_FILE), this.record);
   }
+}
+
+/** Signal 0 checks the process exists without touching it; EPERM means it exists under another user. */
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Written to a temporary file then renamed, so a reader never sees half a record. */
+async function writeAtomically(file: string, record: unknown): Promise<void> {
+  const tmp = `${file}.tmp`;
+  await writeFile(tmp, `${JSON.stringify(record, null, 2)}\n`);
+  await rename(tmp, file);
 }
 
 async function recordedRunNumbers(parent: string): Promise<number[]> {
