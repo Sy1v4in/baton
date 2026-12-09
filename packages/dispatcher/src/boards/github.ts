@@ -178,6 +178,7 @@ export class GitHubBoard implements Board {
           state,
           labels: issue.labels.nodes.map((label) => label.name),
           url: issue.url,
+          repository: issue.repository.nameWithOwner,
         });
       }
       cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
