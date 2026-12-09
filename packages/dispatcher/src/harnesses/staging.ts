@@ -44,3 +44,12 @@ export async function writeFiles(dir: string, files: Record<string, string>): Pr
   await mkdir(dir, { recursive: true });
   for (const [name, content] of Object.entries(files)) await writeFile(join(dir, name), content);
 }
+
+/** One line of a harness's output as JSON, or undefined when it is not JSON (a log line, a truncated write). */
+export function parseJson(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+}

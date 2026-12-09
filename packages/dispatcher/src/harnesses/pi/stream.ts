@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ToolCall } from "../harness.ts";
+import { parseJson } from "../staging.ts";
 
 type FileTool = {
   /** The name the timeline shows, capitalised like the `Bash` Sandcastle types for pi's `bash`. */
@@ -38,13 +39,4 @@ export function parsePiLine(line: string): ToolCall[] {
   if (!known) return [];
   const text = event.data.args[known.field] ?? known.fallback;
   return typeof text === "string" ? [{ tool: known.tool, text }] : [];
-}
-
-/** A line that is not JSON (a log line, a truncated write) holds no tool call. */
-function parseJson(line: string): unknown {
-  try {
-    return JSON.parse(line);
-  } catch {
-    return undefined;
-  }
 }
