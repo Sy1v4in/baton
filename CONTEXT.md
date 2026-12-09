@@ -38,7 +38,7 @@ _Avoid_: eligibility, triage.
 The GitHub issue assignee set by the dispatcher at claim time — the token owner, so claimed work reads as assigned to a real person. Part of the dispatch predicate and one of the two ownership markers.
 
 **Driver**:
-The project custom field naming the agent the card was handed to (`model@harness`, e.g. `sonnet@claude`). Set by the dispatcher at claim time, alongside the assignee; a card with a Driver value is owned and is never re-processed automatically. On Linear, which has no ownership field, the same value surfaces as the claim comment.
+The project custom field naming the agent the card was handed to (`model@harness`, e.g. `sonnet@claude`). Set by the dispatcher at claim time, alongside the assignee; a card with a Driver value is owned and is never re-processed automatically. On Linear, which has no ownership field, the same value surfaces in the "Run started" comment the dispatcher posts on every board at claim time.
 _Avoid_: owner, pilot, responsable (French).
 
 **Ignored card**:
