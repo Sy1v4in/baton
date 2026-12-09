@@ -10,6 +10,8 @@ export type RouteContext = {
   params: Record<string, string>;
   reader: RecordsReader;
   log: (line: string) => void;
+  /** How often a stream (SSE) looks for new records. */
+  followIntervalMs: number;
 };
 
 /**

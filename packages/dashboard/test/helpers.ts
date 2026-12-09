@@ -25,7 +25,14 @@ afterEach(async () => {
 export async function dashboard(options: { staticDir?: string } = {}): Promise<TestDashboard> {
   const recordsDir = await mkdtemp(join(tmpdir(), "kanban-dashboard-"));
   const logs: string[] = [];
-  const server = await startDashboard({ recordsDir, port: 0, staticDir: options.staticDir, log: (line) => logs.push(line) });
+  // Streams look for new records often, so a test never waits long for them.
+  const server = await startDashboard({
+    recordsDir,
+    port: 0,
+    staticDir: options.staticDir,
+    log: (line) => logs.push(line),
+    followIntervalMs: 10,
+  });
   cleanups.push(async () => {
     await server.close();
     await rm(recordsDir, { recursive: true, force: true });
