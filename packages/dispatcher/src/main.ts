@@ -24,11 +24,7 @@ async function boardRepository(config: AppConfig): Promise<string> {
 
 function buildBoard(config: AppConfig, repository: string): Board {
   if (config.board.kind === "github") {
-    return new GitHubBoard({
-      ...config.board.github,
-      // The unowned predicate follows the rules: only cards in a trigger state are dispatchable.
-      triggerState: config.dispatcher.rules[0]?.trigger,
-    });
+    return new GitHubBoard(config.board.github);
   }
   return new LinearBoard({ ...config.board.linear, repository });
 }

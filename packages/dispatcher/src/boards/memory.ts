@@ -1,4 +1,4 @@
-import type { Board, Card, CardQuery } from "../board.ts";
+import type { Board, Card, CardListing, CardQuery } from "../board.ts";
 
 export type BoardComment = { cardId: string; author: string; markdown: string };
 
@@ -28,11 +28,17 @@ export class InMemoryBoard implements Board {
     return [...this.stateNames];
   }
 
-  async listCards(query: CardQuery): Promise<Card[]> {
-    return [...this.cards.values()]
-      .filter((card) => query.states.includes(card.state))
-      .filter((card) => query.label === undefined || card.labels.includes(query.label))
-      .map((card) => ({ ...card, labels: [...card.labels] }));
+  /** Judges the label gate only: an in-memory card has no ownership markers and names its own repository. */
+  async listCards(query: CardQuery): Promise<CardListing> {
+    const listing: CardListing = { cards: [], ignored: [] };
+    for (const stored of this.cards.values()) {
+      const trigger = query.triggerStates.includes(stored.state);
+      if (!trigger && !query.claimStates.includes(stored.state)) continue;
+      const card = { ...stored, labels: [...stored.labels] };
+      if (query.label === undefined || card.labels.includes(query.label)) listing.cards.push(card);
+      else if (trigger) listing.ignored.push({ ...card, reason: "no label gate" });
+    }
+    return listing;
   }
 
   async moveCard(cardId: string, state: string): Promise<void> {

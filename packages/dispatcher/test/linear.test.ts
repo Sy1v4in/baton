@@ -20,19 +20,24 @@ function fakeLinear(answers: Record<string, unknown[]>) {
 
 const states = { data: { workflowStates: { nodes: [{ id: "s-ready", name: "Ready" }, { id: "s-progress", name: "In Progress" }] } } };
 
-function issuesPage(identifiers: string[], hasNextPage: boolean, endCursor: string | null = null) {
+type IssueSpec = string | { identifier: string; state?: string; labels?: string[] };
+
+function issuesPage(issues: IssueSpec[], hasNextPage: boolean, endCursor: string | null = null) {
   return {
     data: {
       issues: {
-        nodes: identifiers.map((identifier) => ({
-          id: `id-${identifier}`,
-          identifier,
-          title: `Title ${identifier}`,
-          description: null,
-          url: `https://linear.app/x/${identifier}`,
-          state: { name: "Ready" },
-          labels: { nodes: [{ name: "agent" }] },
-        })),
+        nodes: issues.map((spec) => {
+          const { identifier, state = "Ready", labels = ["agent"] } = typeof spec === "string" ? { identifier: spec } : spec;
+          return {
+            id: `id-${identifier}`,
+            identifier,
+            title: `Title ${identifier}`,
+            description: null,
+            url: `https://linear.app/x/${identifier}`,
+            state: { name: state },
+            labels: { nodes: labels.map((name) => ({ name })) },
+          };
+        }),
         pageInfo: { hasNextPage, endCursor },
       },
     },
@@ -40,23 +45,62 @@ function issuesPage(identifiers: string[], hasNextPage: boolean, endCursor: stri
 }
 
 describe("LinearBoard", () => {
-  it("queries one team's cards by state and label, following every page", async () => {
+  it("queries the claim states by label and the trigger states whole, following every page", async () => {
     const { board, calls } = fakeLinear({
-      ListIssues: [issuesPage(["MEN-1"], true, "cursor-1"), issuesPage(["MEN-2"], false)],
+      ListIssues: [
+        issuesPage([{ identifier: "MEN-1", state: "In Progress" }], true, "cursor-1"),
+        issuesPage([{ identifier: "MEN-2", state: "In Progress" }], false),
+        issuesPage(["MEN-3"], true, "cursor-2"),
+        issuesPage(["MEN-4"], false),
+      ],
     });
 
-    const cards = await board.listCards({ states: ["Ready", "In Progress"], label: "agent" });
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"], label: "agent" });
 
-    expect(cards.map((card) => card.key)).toEqual(["MEN-1", "MEN-2"]);
-    expect(cards[0]).toMatchObject({ id: "id-MEN-1", description: "", state: "Ready", labels: ["agent"] });
-    expect(cards.map((card) => card.repository)).toEqual(["acme/menu", "acme/menu"]);
+    expect(cards.map((card) => card.key)).toEqual(["MEN-1", "MEN-2", "MEN-3", "MEN-4"]);
+    expect(ignored).toEqual([]);
+    expect(cards[0]).toMatchObject({ id: "id-MEN-1", description: "", state: "In Progress", labels: ["agent"] });
+    expect(cards.map((card) => card.repository)).toEqual(["acme/menu", "acme/menu", "acme/menu", "acme/menu"]);
     expect(calls[0]?.authorization).toBe("lin_api_test");
     expect(calls[0]?.variables.filter).toEqual({
       team: { key: { eq: "MEN" } },
-      state: { name: { in: ["Ready", "In Progress"] } },
+      state: { name: { in: ["In Progress"] } },
       labels: { some: { name: { eq: "agent" } } },
     });
     expect(calls[1]?.variables.after).toBe("cursor-1");
+    expect(calls[2]?.variables.filter).toEqual({ team: { key: { eq: "MEN" } }, state: { name: { in: ["Ready"] } } });
+    expect(calls[3]?.variables.after).toBe("cursor-2");
+  });
+
+  it("reports the trigger-state cards without the label gate as ignored, and never the ones in claim states", async () => {
+    const { board } = fakeLinear({
+      ListIssues: [
+        issuesPage([{ identifier: "MEN-1", state: "In Progress" }], false),
+        issuesPage(["MEN-2", { identifier: "MEN-3", labels: [] }, { identifier: "MEN-4", labels: ["bug"] }], false),
+      ],
+    });
+
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"], label: "agent" });
+
+    expect(cards.map((card) => card.key)).toEqual(["MEN-1", "MEN-2"]);
+    expect(ignored.map((card) => [card.key, card.reason])).toEqual([
+      ["MEN-3", "no label gate"],
+      ["MEN-4", "no label gate"],
+    ]);
+    expect(ignored[0]).toMatchObject({ id: "id-MEN-3", title: "Title MEN-3", state: "Ready", repository: "acme/menu" });
+  });
+
+  it("reads every watched state in one query when there is no label gate", async () => {
+    const { board, calls } = fakeLinear({
+      ListIssues: [issuesPage([{ identifier: "MEN-1", labels: [] }, { identifier: "MEN-2", state: "In Progress", labels: [] }], false)],
+    });
+
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"] });
+
+    expect(cards.map((card) => card.key)).toEqual(["MEN-1", "MEN-2"]);
+    expect(ignored).toEqual([]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.variables.filter).toEqual({ team: { key: { eq: "MEN" } }, state: { name: { in: ["Ready", "In Progress"] } } });
   });
 
   it("moves a card by resolving the state name to the team's state id once", async () => {
@@ -98,6 +142,6 @@ describe("LinearBoard", () => {
   it("surfaces GraphQL errors", async () => {
     const { board } = fakeLinear({ ListIssues: [{ errors: [{ message: "Authentication required" }] }] });
 
-    await expect(board.listCards({ states: ["Ready"] })).rejects.toThrow("Authentication required");
+    await expect(board.listCards({ triggerStates: ["Ready"], claimStates: [] })).rejects.toThrow("Authentication required");
   });
 });

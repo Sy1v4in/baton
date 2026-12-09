@@ -177,6 +177,14 @@ describe("SandcastleRunner", () => {
     expect(wired.events).toEqual([]);
   });
 
+  it("tells the dispatcher which sandbox targets a rule's harness runs on, so it never claims an impossible run", async () => {
+    const wired = await harnessed();
+
+    expect(wired.runner.supports(rule, "local")).toBe(true);
+    expect(wired.runner.supports(rule, "cloud")).toBe(false);
+    expect(wired.runner.supports({ ...rule, harness: "pi" }, "local")).toBe(false);
+  });
+
   it("refuses a rule whose harness is not configured", async () => {
     const wired = await harnessed();
 

@@ -1,6 +1,9 @@
 import type { CardVerdict, DispatcherStatus, NewEvent, NewStatus, RecordsWriter, RunClosing, RunHandle } from "@kanban-agents/dispatcher-records";
-import type { Board, Card } from "./board.ts";
+import type { Board, Card, CardListing, IgnoredCard } from "./board.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
+
+/** The ignored reason only the dispatcher can judge: the board knows nothing of harnesses. */
+const UNSUPPORTED_TARGET = "sandbox target not supported by the rule's harness";
 
 /**
  * Where a running agent's activity goes: its run's timeline (agent events), the values to redact from it, and,
@@ -25,6 +28,8 @@ export type AgentOutcome = {
 
 /** Runs one agent to completion. Must reject when `signal` aborts. */
 export interface AgentRunner {
+  /** Whether the rule's harness runs on `target`. Asked before the claim: a card it cannot run is never claimed. */
+  supports(rule: Rule, target: SandboxTarget): boolean;
   run(job: AgentJob, signal: AbortSignal): Promise<AgentOutcome>;
   /** Brings the code new runs fork from up to date. Called at most once per tick, before its first run starts. */
   refreshBase(): Promise<void>;
@@ -77,7 +82,8 @@ export class Dispatcher {
   private pollFailure: DispatcherStatus["lastPollFailure"];
   private readonly ruleByTrigger: Map<string, Rule>;
   private readonly ruleByClaim: Map<string, Rule>;
-  private readonly watchedStates: string[];
+  private readonly triggerStates: string[];
+  private readonly claimStates: string[];
   private readonly board: Board;
   private readonly runner: AgentRunner;
   private readonly publisher: Publisher | undefined;
@@ -102,13 +108,14 @@ export class Dispatcher {
     this.log = options.log ?? console;
     this.ruleByTrigger = new Map(config.rules.map((rule) => [rule.trigger, rule]));
     this.ruleByClaim = new Map(config.rules.map((rule) => [rule.claim, rule]));
-    this.watchedStates = [...new Set(config.rules.flatMap((rule) => [rule.trigger, rule.claim]))];
+    this.triggerStates = [...this.ruleByTrigger.keys()];
+    this.claimStates = [...this.ruleByClaim.keys()];
   }
 
   async tick(): Promise<void> {
-    let cards: Card[];
+    let listing: CardListing;
     try {
-      cards = await this.board.listCards({ states: this.watchedStates, label: this.config.label });
+      listing = await this.board.listCards({ triggerStates: this.triggerStates, claimStates: this.claimStates, label: this.config.label });
     } catch (error) {
       // The status still says the dispatcher is alive, and why nothing moves; the caller reports the failure.
       const count = (this.pollFailure?.count ?? 0) + 1;
@@ -117,11 +124,16 @@ export class Dispatcher {
       throw error;
     }
     this.pollFailure = undefined;
-    this.cancelMovedCards(new Map(cards.map((card) => [card.id, card])));
+    const { cards } = listing;
+    this.cancelMovedCards(listing);
 
     // Shared by every start of this tick, and only made when one happens: an idle tick never reaches the remote.
     let baseRefreshed: Promise<void> | undefined;
     const waiting: CardVerdict[] = [];
+    const ignored: CardVerdict[] = listing.ignored
+      // A running card the board now ignores is being stopped: it stays a running card until its agent is gone.
+      .filter((card) => !this.running.has(card.id))
+      .map((card) => verdictOn(card, "ignored", { reason: card.reason }));
     for (const card of cards) {
       if (this.running.has(card.id)) continue;
       try {
@@ -132,6 +144,12 @@ export class Dispatcher {
         }
         const rule = this.ruleByTrigger.get(card.state);
         if (!rule) continue;
+        const target: SandboxTarget = card.labels.includes(this.config.cloudLabel) ? "cloud" : "local";
+        // Checked before the claim: a run that cannot start must leave the card where the human can fix it.
+        if (!this.runner.supports(rule, target)) {
+          ignored.push(verdictOn(card, "ignored", { reason: UNSUPPORTED_TARGET }));
+          continue;
+        }
         if (this.running.size >= this.config.maxConcurrent) {
           waiting.push(verdictOn(card, "waiting", { reason: "no free slot" }));
           continue;
@@ -143,13 +161,13 @@ export class Dispatcher {
           waiting.push(verdictOn(card, "waiting", { reason: "base fetch failing" }));
           throw error;
         }
-        await this.start(card, rule);
+        await this.start(card, rule, target);
       } catch (error) {
         // One card the board refuses to update must not starve the others; it is retried next tick.
         this.log.error(`${card.key}: ${describe(error)}`);
       }
     }
-    await this.writeStatus(waiting);
+    await this.writeStatus([...waiting, ...ignored]);
   }
 
   /** Refreshes the base and remembers how it went: an idle tick keeps reporting the latest fetch. */
@@ -181,7 +199,7 @@ export class Dispatcher {
   }
 
   /** What the dispatcher sees now: its slots, its latest base fetch and poll failure, and the verdict on each card. */
-  private status(waiting: CardVerdict[]): NewStatus {
+  private status(notRunning: CardVerdict[]): NewStatus {
     const running = [...this.running.values()].map((job) => verdictOn(job.card, "running", { runId: job.run?.id }));
     return {
       boardId: this.boardId,
@@ -190,14 +208,14 @@ export class Dispatcher {
       slots: { used: this.running.size, max: this.config.maxConcurrent },
       baseFetch: this.baseFetch,
       ...definedOnly({ lastPollFailure: this.pollFailure }),
-      verdicts: [...running, ...waiting],
+      verdicts: [...running, ...notRunning],
     };
   }
 
   /** Replaces the board's dispatcher status with what this tick saw. Like the runs, it is only logged when it fails. */
-  private async writeStatus(waiting: CardVerdict[]): Promise<void> {
+  private async writeStatus(notRunning: CardVerdict[]): Promise<void> {
     try {
-      await this.records.writeStatus(this.status(waiting));
+      await this.records.writeStatus(this.status(notRunning));
     } catch (error) {
       this.log.warn(`could not record the dispatcher status: ${describe(error)}`);
     }
@@ -213,12 +231,15 @@ export class Dispatcher {
     await Promise.all([...this.running.values()].map((job) => job.done));
   }
 
-  private cancelMovedCards(cardsById: Map<string, Card>): void {
+  /** Stops every agent whose card left its claim state, naming where it went and why the board ignores it there. */
+  private cancelMovedCards({ cards, ignored }: CardListing): void {
+    const cardsById = new Map<string, Card | IgnoredCard>([...cards, ...ignored].map((card) => [card.id, card]));
     for (const [cardId, job] of this.running) {
       if (job.finishing || job.controller.signal.aborted) continue;
       const card = cardsById.get(cardId);
       if (card?.state === job.rule.claim) continue;
-      const where = card ? `"${card.state}"` : "a state the dispatcher does not watch";
+      const why = card && "reason" in card ? ` (ignored: ${card.reason})` : "";
+      const where = card ? `"${card.state}"${why}` : "a state the dispatcher does not watch";
       job.controller.abort(new Error(`card was moved to ${where}`));
     }
   }
@@ -252,7 +273,7 @@ export class Dispatcher {
     return runId ? `\n\n[Open the run](${runUrl(this.dashboardUrl, runId)})` : "";
   }
 
-  private async start(card: Card, rule: Rule): Promise<void> {
+  private async start(card: Card, rule: Rule, target: SandboxTarget): Promise<void> {
     const job: RunningJob = { card, rule, controller: new AbortController(), finishing: false, done: Promise.resolve() };
     // Registered before the claim so the next tick never sees a claimed card without its job.
     this.running.set(card.id, job);
@@ -271,7 +292,6 @@ export class Dispatcher {
       this.running.delete(card.id);
       throw error;
     }
-    const target: SandboxTarget = card.labels.includes(this.config.cloudLabel) ? "cloud" : "local";
     job.run = await this.openRun(card, rule, target);
     await this.record(card, job, "claim", `Claimed: "${rule.trigger}" -> "${rule.claim}" (${driver}, ${target} sandbox)`);
     try {

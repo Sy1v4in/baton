@@ -64,10 +64,14 @@ export class SandcastleRunner implements AgentRunner {
     return this.options.base.refresh();
   }
 
+  supports(rule: Rule, target: SandboxTarget): boolean {
+    return this.options.harnesses[rule.harness]?.sandboxes.includes(target) ?? false;
+  }
+
   async run({ card, rule, target, run: sink }: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
     const harness = this.options.harnesses[rule.harness];
     if (!harness) throw new Error(`harness "${rule.harness}" is not configured`);
-    if (!harness.sandboxes.includes(target)) {
+    if (!this.supports(rule, target)) {
       throw new Error(`harness "${rule.harness}" is not supported in the ${target} sandbox (it runs on: ${harness.sandboxes.join(", ")})`);
     }
     const branch = branchFor(card.key);

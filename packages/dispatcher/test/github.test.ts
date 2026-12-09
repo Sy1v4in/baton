@@ -109,7 +109,7 @@ describe("GitHubBoard", () => {
     expect(calls[0]?.variables).toEqual({ login: "Sy1v4in", number: 1 });
   });
 
-  it("lists only labelled issue cards of the repo in the watched states, filtering owned Ready cards and following every page", async () => {
+  it("lists the labelled issue cards of the repo in the watched states, following every page", async () => {
     const { board, calls } = fakeGitHub({
       ProjectFields: [projectFields],
       ListItems: [
@@ -117,12 +117,9 @@ describe("GitHubBoard", () => {
           [
             issueItem({ number: 7 }),
             issueItem({ number: 8, status: "In progress", assignees: ["Sy1v4in"], driver: "sonnet" }),
-            issueItem({ number: 9, assignees: ["Sy1v4in"] }),
-            issueItem({ number: 10, driver: "sonnet" }),
-            issueItem({ number: 11, labels: [] }),
-            issueItem({ number: 12, repo: "other/owner" }),
             issueItem({ number: 13, kind: null }),
             issueItem({ number: 14, kind: "PullRequest" }),
+            issueItem({ number: 16, status: "Done" }),
           ],
           true,
           "cursor-1",
@@ -131,9 +128,10 @@ describe("GitHubBoard", () => {
       ],
     });
 
-    const cards = await board.listCards({ states: ["Ready", "In progress"], label: "ready-for-agent" });
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"], label: "ready-for-agent" });
 
     expect(cards.map((card) => card.key)).toEqual(["7", "8", "15"]);
+    expect(ignored).toEqual([]);
     expect(cards[0]).toMatchObject({
       id: "issue-7",
       key: "7",
@@ -148,6 +146,74 @@ describe("GitHubBoard", () => {
     expect(calls[1]?.variables.cursor).toBe("cursor-1");
   });
 
+  it("reports every trigger-state card that fails the dispatch predicate as ignored, with the condition it misses", async () => {
+    const { board } = fakeGitHub({
+      ProjectFields: [projectFields],
+      ListItems: [
+        itemsPage([
+          issueItem({ number: 9, assignees: ["Sy1v4in"] }),
+          issueItem({ number: 10, driver: "sonnet@claude" }),
+          issueItem({ number: 11, labels: [] }),
+          issueItem({ number: 12, repo: "other/owner" }),
+          issueItem({ number: 17, assignees: ["Sy1v4in"], driver: "sonnet@claude" }),
+        ]),
+      ],
+    });
+
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"], label: "ready-for-agent" });
+
+    expect(cards).toEqual([]);
+    expect(ignored.map((card) => [card.key, card.reason])).toEqual([
+      ["9", "assignee present"],
+      ["10", "Driver present"],
+      ["11", "no label gate"],
+      ["12", "unwatched repository"],
+      // A claim left behind names the dispatcher's own marker.
+      ["17", "Driver present"],
+    ]);
+    expect(ignored[0]).toMatchObject({ id: "issue-9", key: "9", title: "Build the thing", state: "Ready", repository: "Sy1v4in/psst" });
+    expect(ignored[3]).toMatchObject({ key: "12", repository: "other/owner" });
+  });
+
+  it("keeps returning only the label-gated cards of the repo in claim states, owned or not", async () => {
+    const { board } = fakeGitHub({
+      ProjectFields: [projectFields],
+      ListItems: [
+        itemsPage([
+          issueItem({ number: 8, status: "In progress", assignees: ["Sy1v4in"], driver: "sonnet@claude" }),
+          issueItem({ number: 11, status: "In progress", labels: [] }),
+          issueItem({ number: 12, status: "In progress", repo: "other/owner" }),
+        ]),
+      ],
+    });
+
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"], label: "ready-for-agent" });
+
+    expect(cards.map((card) => card.key)).toEqual(["8"]);
+    expect(ignored).toEqual([]);
+  });
+
+  it("applies the dispatch predicate in every trigger state it is given", async () => {
+    const { board } = fakeGitHub({
+      ProjectFields: [projectFields],
+      ListItems: [
+        itemsPage([
+          issueItem({ number: 7, status: "Ready", assignees: ["Sy1v4in"] }),
+          issueItem({ number: 8, status: "In review", driver: "sonnet@claude" }),
+          issueItem({ number: 9, status: "In review" }),
+        ]),
+      ],
+    });
+
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready", "In review"], claimStates: [], label: "ready-for-agent" });
+
+    expect(cards.map((card) => card.key)).toEqual(["9"]);
+    expect(ignored.map((card) => [card.key, card.reason])).toEqual([
+      ["7", "assignee present"],
+      ["8", "Driver present"],
+    ]);
+  });
+
   it("moves a card by resolving the state name to the Status option id, fetching the project once", async () => {
     const ok = { data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: "item-7" } } } };
     const { board, calls } = fakeGitHub({
@@ -155,7 +221,7 @@ describe("GitHubBoard", () => {
       ListItems: [itemsPage([issueItem({ number: 7 })]), itemsPage([issueItem({ number: 7 })])],
       UpdateItem: [ok],
     });
-    await board.listCards({ states: ["Ready"] });
+    await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
     await board.moveCard("issue-7", "In progress");
 
     const move = calls.find((call) => call.query.includes("UpdateItem"));
@@ -173,7 +239,7 @@ describe("GitHubBoard", () => {
       ProjectFields: [projectFields],
       ListItems: [itemsPage([issueItem({ number: 7 })])],
     });
-    await board.listCards({ states: ["Ready"] });
+    await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
 
     await expect(board.moveCard("issue-7", "Shipped")).rejects.toThrow('no state "Shipped"');
     expect(calls.some((call) => call.query.includes("UpdateItem"))).toBe(false);
@@ -185,7 +251,7 @@ describe("GitHubBoard", () => {
       ListItems: [itemsPage([issueItem({ number: 7 })])],
       CommentOnIssue: [{ data: { addComment: { subject: { id: "issue-7" } } } }],
     });
-    await board.listCards({ states: ["Ready"] });
+    await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
 
     await board.comment("issue-7", "All tests pass.", "builder");
 
@@ -201,7 +267,7 @@ describe("GitHubBoard", () => {
       AddAssignees: [{ data: { addAssigneesToAssignable: { assignable: { assignees: { totalCount: 1 } } } } }],
       SetDriver: [{ data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: "item-7" } } } }],
     });
-    await board.listCards({ states: ["Ready"] });
+    await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
 
     await board.claim("issue-7", "sonnet");
 
@@ -216,25 +282,9 @@ describe("GitHubBoard", () => {
     });
   });
 
-  it("applies the unowned predicate only in the configured trigger state", async () => {
-    const { fetch } = fakeGitHub({ ProjectFields: [projectFields], ListItems: [itemsPage([issueItem({ number: 7, status: "Backlog", assignees: ["Sy1v4in"] })])] });
-    const board = new GitHubBoard({
-      token: "ghp_test",
-      owner: "Sy1v4in",
-      repo: "psst",
-      projectNumber: 1,
-      triggerState: "Backlog",
-      fetch,
-    });
-
-    const cards = await board.listCards({ states: ["Backlog"], label: "ready-for-agent" });
-
-    expect(cards).toEqual([]);
-  });
-
   it("surfaces GraphQL errors", async () => {
     const { board } = fakeGitHub({ ListItems: [{ errors: [{ message: "Authentication required" }] }] });
 
-    await expect(board.listCards({ states: ["Ready"] })).rejects.toThrow("Authentication required");
+    await expect(board.listCards({ triggerStates: ["Ready"], claimStates: [] })).rejects.toThrow("Authentication required");
   });
 });

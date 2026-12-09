@@ -4,10 +4,10 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { RecordsReader, RecordsWriter } from "@kanban-agents/dispatcher-records";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Card, CardQuery } from "../src/board.ts";
+import type { Card, CardListing, CardQuery } from "../src/board.ts";
 import { InMemoryBoard } from "../src/boards/memory.ts";
 import { type AgentJob, type AgentOutcome, type AgentRunner, type Logger, type Publisher, Dispatcher } from "../src/dispatcher.ts";
-import type { DispatcherConfig, Rule } from "../src/rules.ts";
+import type { DispatcherConfig, Rule, SandboxTarget } from "../src/rules.ts";
 
 const STATES = ["Backlog", "Ready", "In Progress", "In Review", "Reviewing", "Blocked", "Done"];
 
@@ -59,6 +59,12 @@ class ControlledRunner implements AgentRunner {
   }[] = [];
   refreshes = 0;
   refreshFailure?: Error;
+  /** The sandbox targets every rule's harness runs on. */
+  targets: SandboxTarget[] = ["local", "cloud"];
+
+  supports(_rule: Rule, target: SandboxTarget): boolean {
+    return this.targets.includes(target);
+  }
 
   run(job: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
     return new Promise((resolve, reject) => {
@@ -97,6 +103,18 @@ class ClaimBoard extends InMemoryBoard {
 
   async claim(cardId: string, driver: string): Promise<void> {
     this.claims.push({ cardId, driver });
+  }
+}
+
+/** Like the GitHub adapter, reports a trigger-state card that kept its claim's `Driver` as ignored. */
+class OwnershipBoard extends ClaimBoard {
+  override async listCards(query: CardQuery): Promise<CardListing> {
+    const { cards, ignored } = await super.listCards(query);
+    const driven = (card: Card) => query.triggerStates.includes(card.state) && this.claims.some((claim) => claim.cardId === card.id);
+    return {
+      cards: cards.filter((card) => !driven(card)),
+      ignored: [...ignored, ...cards.filter(driven).map((card) => ({ ...card, reason: "Driver present" as const }))],
+    };
   }
 }
 
@@ -273,6 +291,48 @@ describe("Dispatcher", () => {
     expect(runner.runFor("1").signal.aborted).toBe(true);
     expect(board.card("1").state).toBe("Backlog");
     expect(board.comments.at(-1)?.markdown).toBe("Agent stopped: card was moved to a state the dispatcher does not watch.");
+  });
+
+  it("names the watched state a running card was moved to, and why the board ignores it there", async () => {
+    const { board, runner, dispatcher } = setup([], config(), { board: new OwnershipBoard(STATES, [card("1")]) });
+    await dispatcher.tick();
+
+    // The human moved the card back without clearing its Driver: the board now ignores it.
+    await board.moveCard("1", "Ready");
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    expect(runner.runFor("1").signal.aborted).toBe(true);
+    expect(board.card("1").state).toBe("Ready");
+    expect(board.comments.at(-1)?.markdown).toBe('Agent stopped: card was moved to "Ready" (ignored: Driver present).');
+  });
+
+  it("names the watched state a running card was moved to when the board would dispatch it there", async () => {
+    const { board, dispatcher } = setup([card("1")], config({ rules: [builder, reviewer] }));
+    await dispatcher.tick();
+
+    await board.moveCard("1", "In Review");
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    expect(board.comments.filter((comment) => comment.markdown.startsWith("Agent stopped")).map((comment) => comment.markdown)).toEqual([
+      'Agent stopped: card was moved to "In Review".',
+    ]);
+  });
+
+  it("leaves a card whose harness cannot run on its sandbox target in its trigger state, never claiming it", async () => {
+    const { board, runner, dispatcher } = setup([], config(), {
+      board: new ClaimBoard(STATES, [card("1", { labels: ["agent", "agent:cloud"] }), card("2")]),
+    });
+    runner.targets = ["local"];
+
+    await dispatcher.tick();
+    await dispatcher.tick();
+
+    expect(board.card("1").state).toBe("Ready");
+    expect(board.claims.map((claim) => claim.cardId)).toEqual(["2"]);
+    expect(board.comments.map((comment) => comment.cardId)).toEqual(["2"]);
+    expect(runner.runs.map((run) => run.job.card.id)).toEqual(["2"]);
   });
 
   it("moves a stale claim to the failure state with a comment instead of re-running the agent", async () => {
@@ -800,6 +860,46 @@ describe("Dispatcher status", () => {
     ]);
   });
 
+  it("gives every trigger-state card it leaves alone the reason it is ignored, the board's and its own", async () => {
+    const { board, runner, reader, dispatcher } = setup([], config(), {
+      board: new OwnershipBoard(STATES, [
+        card("1"),
+        card("2", { labels: [] }),
+        card("3", { labels: ["agent", "agent:cloud"] }),
+        card("4", { state: "Backlog", labels: [] }),
+      ]),
+    });
+    runner.targets = ["local"];
+    await dispatcher.tick();
+    runner.runFor("1").finish(outcome("blocked"));
+    await dispatcher.idle();
+    // Back to the trigger state with the Driver of its first run left.
+    await board.moveCard("1", "Ready");
+
+    await dispatcher.tick();
+
+    const verdicts = (await reader.readStatus(BOARD_ID))?.verdicts;
+    expect(verdicts).toHaveLength(3);
+    expect(verdicts).toEqual(
+      expect.arrayContaining([
+        { repository: "acme/menu", cardKey: "MEN-1", title: "Card 1", verdict: "ignored", reason: "Driver present" },
+        { repository: "acme/menu", cardKey: "MEN-2", title: "Card 2", verdict: "ignored", reason: "no label gate" },
+        { repository: "acme/menu", cardKey: "MEN-3", title: "Card 3", verdict: "ignored", reason: "sandbox target not supported by the rule's harness" },
+      ]),
+    );
+  });
+
+  it("does not report a running card as ignored while its agent is being stopped", async () => {
+    const { board, reader, dispatcher } = setup([], config(), { board: new OwnershipBoard(STATES, [card("1")]) });
+    await dispatcher.tick();
+
+    await board.moveCard("1", "Ready");
+    await dispatcher.tick();
+
+    const verdicts = (await reader.readStatus(BOARD_ID))?.verdicts ?? [];
+    expect(verdicts.filter((verdict) => verdict.cardKey === "MEN-1")).toHaveLength(1);
+  });
+
   it("reports a failing base fetch, and the cards it holds back, until a fetch succeeds", async () => {
     const { runner, reader, dispatcher } = setup([card("1"), card("2")]);
     runner.refreshFailure = new Error("could not fetch the base branch origin/main: offline");
@@ -826,7 +926,7 @@ describe("Dispatcher status", () => {
   it("records a failed poll with its message and how many polls failed in a row, until a poll succeeds", async () => {
     class FlakyBoard extends InMemoryBoard {
       failure?: Error;
-      override async listCards(query: CardQuery): Promise<Card[]> {
+      override async listCards(query: CardQuery): Promise<CardListing> {
         if (this.failure) throw this.failure;
         return super.listCards(query);
       }
