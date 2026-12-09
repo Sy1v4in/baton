@@ -299,24 +299,29 @@ describe("SandcastleRunner and the run's records", () => {
     expect(await timelineOf(reader, run)).toEqual(["agent text: Giving up."]);
   });
 
-  it("redacts the credential and the env the run injects into the sandbox, even when the agent prints them", async () => {
+  it("redacts every credential the harness injects, even when the agent prints them, and nothing else of the sandbox env", async () => {
     const { run, reader } = await openRun();
     const wired = await harnessed({
-      secrets: ["iap-bearer-0123456789"],
-      providerEnv: { ANTHROPIC_AUTH_TOKEN: "sk-or-abcdefghijkl" },
+      // The harness declares its credentials, wherever it puts them (env or staged config files).
+      secrets: ["iap-bearer-0123456789", "sk-or-abcdefghijkl"],
+      providerEnv: {
+        ANTHROPIC_AUTH_TOKEN: "sk-or-abcdefghijkl",
+        ANTHROPIC_BASE_URL: "https://gateway.example/v1",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-4-5",
+      },
       stream: [
-        { type: "text", message: "My token is sk-or-abcdefghijkl.", iteration: 1, timestamp: at },
+        { type: "text", message: "My token is sk-or-abcdefghijkl, for claude-sonnet-4-5 at https://gateway.example/v1.", iteration: 1, timestamp: at },
         { type: "toolCall", name: "Bash", formattedArgs: "echo iap-bearer-0123456789", iteration: 1, timestamp: at },
-        { type: "raw", line: '{"env":"/tmp/run sk-or-abcdefghijkl"}', iteration: 1, timestamp: at },
+        { type: "raw", line: '{"env":"/tmp/run sk-or-abcdefghijkl","home":"/staged"}', iteration: 1, timestamp: at },
       ],
     });
 
     await wired.runner.run({ card, rule, target: "local", run }, new AbortController().signal);
 
     expect(await timelineOf(reader, run)).toEqual([
-      "agent text: My token is [redacted].",
+      "agent text: My token is [redacted], for claude-sonnet-4-5 at https://gateway.example/v1.",
       "agent tool: Bash(echo [redacted])",
-      'agent raw: {"env":"[redacted] [redacted]"}',
+      'agent raw: {"env":"/tmp/run [redacted]","home":"/staged"}',
     ]);
   });
 });

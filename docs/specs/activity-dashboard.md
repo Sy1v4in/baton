@@ -140,7 +140,7 @@ type DispatcherStatus = {
 
 ### Writer (dispatcher side)
 
-- Built with the records directory and the exact secret values to redact: the gateway credential and every value of the sandbox env the host injects. Every timeline line and the transcript are redacted by exact substring replacement before they are written.
+- Built with the records directory and the exact secret values to redact: the gateway credential, and, per run, every credential the harness injects into the sandbox (in its env or in staged config files, the per-run IAP bearer included), which the harness declares. The rest of the sandbox env (paths, model aliases, base URLs) is not secret and stays readable. Every timeline line and the transcript are redacted by exact substring replacement before they are written.
 - Opens a run at claim time and returns a handle to append timeline events, attach the transcript and close the run with its outcome, branch, commits, pull request and summary.
 - Writes the dispatcher status for a board each tick, including after a failed poll (the failure message and the consecutive count).
 - At startup, closes every open run as `interrupted`, and refuses a board whose status is fresh (younger than two poll intervals) and was written by another live process on this host.

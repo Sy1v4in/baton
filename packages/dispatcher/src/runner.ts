@@ -86,8 +86,9 @@ export class SandcastleRunner implements AgentRunner {
         // The sandbox decides which of the harness's env it exports (cloud drops host paths).
         const sandboxEnv = sandbox.agentEnv ?? {};
         const agent = prepared.agent(sandboxEnv);
-        // Everything the host injects is redacted from the records, even when the agent prints it.
-        sink?.addSecrets([...prepared.secrets, ...Object.values(sandboxEnv), ...Object.values(agent.env)]);
+        // Every credential the harness hands the run is redacted from the records, even when the agent prints it.
+        // The rest of the sandbox env (paths, model aliases, base URLs) stays readable.
+        sink?.addSecrets(prepared.secrets);
         const runAgent = this.options.runAgent ?? run;
         const result = await runAgent({
           name: card.key,

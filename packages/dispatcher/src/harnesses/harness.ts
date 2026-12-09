@@ -27,8 +27,8 @@ export type HarnessJob = {
  */
 export type PreparedRun = SandboxExtras & {
   /**
-   * The credential values the run hands the sandbox, wherever they go (env or staged config files), so the
-   * records can redact them: the env alone misses a credential written to a file.
+   * The credential values the run hands the sandbox, wherever they go (env or staged config files): the records
+   * redact exactly these, so every credential the harness injects must be in it, and nothing else of its env.
    */
   secrets: string[];
   agent(env: Record<string, string>): AgentProvider;
