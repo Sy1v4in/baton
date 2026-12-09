@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { DispatcherConfig, Rule } from "./rules.ts";
 import { HARNESS_MODULES } from "./harnesses/index.ts";
 import type { Harness, HarnessName } from "./harnesses/harness.ts";
-import { type ModelAccess, modelAccessFromEnv } from "./model-access.ts";
+import { accessSecrets, type ModelAccess, modelAccessFromEnv } from "./model-access.ts";
 import type { GitRunner } from "./git.ts";
 
 const promptPath = (name: string) => fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
@@ -37,6 +37,11 @@ export type AppConfig = {
   recordsDir: string;
   /** The dashboard's base URL (`DASHBOARD_URL`); comments link to runs only when it is set. */
   dashboardUrl?: string;
+  /**
+   * The gateway credential, which the records redact from every run. A run adds what only it knows (the
+   * per-run bearer, its sandbox env).
+   */
+  secrets: string[];
   /** The configured harness of every harness a rule runs on, each holding the model access it translates. */
   harnesses: Partial<Record<HarnessName, Harness>>;
   dispatcher: DispatcherConfig;
@@ -108,6 +113,7 @@ function common(env: NodeJS.ProcessEnv, kind: "linear" | "github", harness: Harn
     pollIntervalMs: parseChoice(pollIntervalSchema, env.POLL_INTERVAL_SECONDS ?? "30") * 1000,
     recordsDir: env.RECORDS_DIR || defaultRecordsDir(env),
     dashboardUrl: dashboardUrl(env.DASHBOARD_URL),
+    secrets: accessSecrets(access),
     harnesses: harnessesFor(env, rules, access),
     dispatcher: {
       rules,

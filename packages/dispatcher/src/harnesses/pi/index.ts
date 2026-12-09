@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pi as piProvider } from "@ai-hero/sandcastle";
 import { z } from "zod";
-import { type ModelAccess, resolveAccess } from "../../model-access.ts";
+import { accessSecrets, type ModelAccess, resolveAccess } from "../../model-access.ts";
 import type { Harness, HarnessModule } from "../harness.ts";
 import { copyPoolEntries, stageConfigHome, writeFiles } from "../staging.ts";
 import { assertPiReaches, piAccess } from "./access.ts";
@@ -52,7 +52,8 @@ export function createPiHarness({
     // The cloud template ships Claude Code only.
     sandboxes: ["local"],
     async prepare({ rule, skills }) {
-      const reach = piAccess(await resolveAccess(access), rule.model);
+      const resolved = await resolveAccess(access);
+      const reach = piAccess(resolved, rule.model);
       const home = await stageConfigHome(async (root) => {
         await copyPoolEntries(skills.pool, skills.names, join(root, "skills"), "skill");
         await copyPoolEntries(extensionsPool, EXTENSIONS, join(root, "extensions"), "extension");
@@ -61,6 +62,7 @@ export function createPiHarness({
       return {
         mounts: [{ hostPath: home.root, sandboxPath: home.root }],
         env: { [CONFIG_ENV]: home.root },
+        secrets: accessSecrets(resolved),
         agent(sandboxEnv) {
           // The gateway was chosen at startup: its env wins over anything the sandbox brings.
           const agentEnv = { ...sandboxEnv, ...reach.env };

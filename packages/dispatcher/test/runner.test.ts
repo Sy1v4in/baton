@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { AgentProvider, run, SandboxProvider } from "@ai-hero/sandcastle";
+import { dirname, join } from "node:path";
+import type { AgentProvider, AgentStreamEvent, LoggingOption, run, SandboxProvider } from "@ai-hero/sandcastle";
+import { RecordsReader, RecordsWriter, type RunHandle } from "@kanban-agents/dispatcher-records";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Card } from "../src/board.ts";
 import type { Harness, HarnessJob, SandboxExtras } from "../src/harnesses/harness.ts";
@@ -49,7 +50,17 @@ async function skillsRoot(): Promise<string> {
 }
 
 /** Wires a runner on fakes at every seam and records what crosses them, in order. */
-async function harnessed(options: { failRun?: boolean; failSandbox?: boolean } = {}) {
+async function harnessed(
+  options: {
+    failRun?: boolean;
+    failSandbox?: boolean;
+    /** What the agent streams while it runs, through the logging callback the runner hands Sandcastle. */
+    stream?: AgentStreamEvent[];
+    /** The credentials the harness hands the sandbox, and the env its agent gets. */
+    secrets?: string[];
+    providerEnv?: Record<string, string>;
+  } = {},
+) {
   const events: string[] = [];
   const jobs: HarnessJob[] = [];
   const agentEnvs: Record<string, string>[] = [];
@@ -64,9 +75,10 @@ async function harnessed(options: { failRun?: boolean; failSandbox?: boolean } =
       return {
         mounts: [{ hostPath: "/staged", sandboxPath: "/staged" }],
         env: { CONFIG_HOME: "/staged" },
+        secrets: options.secrets ?? [],
         agent(env) {
           agentEnvs.push(env);
-          return { name: "fake" } as unknown as AgentProvider;
+          return { name: "fake", env: { ...env, ...options.providerEnv } } as unknown as AgentProvider;
         },
         dispose: async () => {
           events.push("harness disposed");
@@ -89,6 +101,8 @@ async function harnessed(options: { failRun?: boolean; failSandbox?: boolean } =
   const runAgent = (async (given: Record<string, unknown>) => {
     events.push("run");
     runOptions = given;
+    const logging = given.logging as LoggingOption | undefined;
+    for (const event of options.stream ?? []) if (logging?.type === "file") logging.onAgentStreamEvent?.(event);
     if (options.failRun) throw new Error("agent crashed");
     return { output: { status: "done", summary: "ok" }, commits: [{ sha: "abc" }] };
   }) as unknown as typeof run;
@@ -124,6 +138,8 @@ describe("SandcastleRunner", () => {
       agent: { name: "fake" },
       branchStrategy: { type: "branch", branch: "agent/men-7", baseBranch: "origin/main" },
     });
+    // Without a recorded run, Sandcastle keeps its own default log.
+    expect(wired.runOptions()).not.toHaveProperty("logging");
     expect(wired.events).toEqual(["prepare", "sandbox", "run", "sandbox disposed", "harness disposed"]);
   });
 
@@ -164,5 +180,92 @@ describe("SandcastleRunner", () => {
     await expect(
       wired.runner.run({ card, rule: { ...rule, harness: "pi" }, target: "local" }, new AbortController().signal),
     ).rejects.toThrow('harness "pi" is not configured');
+  });
+});
+
+describe("SandcastleRunner and the run's records", () => {
+  const at = new Date("2026-12-09T10:00:00Z");
+
+  /** An open run on a fresh records directory, read back through the reader. */
+  async function openRun(): Promise<{ run: RunHandle; reader: RecordsReader }> {
+    const dir = await mkdtemp(join(tmpdir(), "runner-records-"));
+    scratch.push(dir);
+    const run = await new RecordsWriter({ dir }).openRun({
+      repository: "acme/menu",
+      cardKey: "MEN-7",
+      cardTitle: "Do it",
+      boardId: "linear:MEN",
+      role: "builder",
+      harness: "claude",
+      model: "sonnet",
+      target: "local",
+      branch: "agent/men-7",
+    });
+    return { run, reader: new RecordsReader({ dir }) };
+  }
+
+  async function timelineOf(reader: RecordsReader, run: RunHandle): Promise<string[]> {
+    const { events } = await reader.readTimeline(run.id);
+    return events.map((event) => `${event.source} ${event.kind}: ${event.tool ? `${event.tool}(${event.text})` : event.text}`);
+  }
+
+  it("forwards the agent's text, tool calls and raw lines to the run's timeline, in order", async () => {
+    const { run, reader } = await openRun();
+    const wired = await harnessed({
+      stream: [
+        { type: "raw", line: '{"type":"system"}', iteration: 1, timestamp: at },
+        { type: "text", message: "Reading the card.", iteration: 1, timestamp: at },
+        { type: "toolCall", name: "Bash", formattedArgs: "npm test", iteration: 1, timestamp: at },
+      ],
+    });
+
+    await wired.runner.run({ card, rule, target: "local", run }, new AbortController().signal);
+
+    expect(await timelineOf(reader, run)).toEqual([
+      'agent raw: {"type":"system"}',
+      "agent text: Reading the card.",
+      "agent tool: Bash(npm test)",
+    ]);
+  });
+
+  it("logs Sandcastle to a file inside the run's directory", async () => {
+    const { run } = await openRun();
+    const wired = await harnessed();
+
+    await wired.runner.run({ card, rule, target: "local", run }, new AbortController().signal);
+
+    const logging = wired.runOptions()?.logging as LoggingOption;
+    expect(logging.type).toBe("file");
+    expect(logging.type === "file" && dirname(logging.path)).toBe(run.dir);
+  });
+
+  it("keeps the agent's events of a crashed run", async () => {
+    const { run, reader } = await openRun();
+    const wired = await harnessed({ failRun: true, stream: [{ type: "text", message: "Giving up.", iteration: 1, timestamp: at }] });
+
+    await expect(wired.runner.run({ card, rule, target: "local", run }, new AbortController().signal)).rejects.toThrow("agent crashed");
+
+    expect(await timelineOf(reader, run)).toEqual(["agent text: Giving up."]);
+  });
+
+  it("redacts the credential and the env the run injects into the sandbox, even when the agent prints them", async () => {
+    const { run, reader } = await openRun();
+    const wired = await harnessed({
+      secrets: ["iap-bearer-0123456789"],
+      providerEnv: { ANTHROPIC_AUTH_TOKEN: "sk-or-abcdefghijkl" },
+      stream: [
+        { type: "text", message: "My token is sk-or-abcdefghijkl.", iteration: 1, timestamp: at },
+        { type: "toolCall", name: "Bash", formattedArgs: "echo iap-bearer-0123456789", iteration: 1, timestamp: at },
+        { type: "raw", line: '{"env":"/tmp/run sk-or-abcdefghijkl"}', iteration: 1, timestamp: at },
+      ],
+    });
+
+    await wired.runner.run({ card, rule, target: "local", run }, new AbortController().signal);
+
+    expect(await timelineOf(reader, run)).toEqual([
+      "agent text: My token is [redacted].",
+      "agent tool: Bash(echo [redacted])",
+      'agent raw: {"env":"[redacted] [redacted]"}',
+    ]);
   });
 });

@@ -119,6 +119,8 @@ type SetupOptions<B extends InMemoryBoard> = {
   board?: B;
   /** The records directory; a fresh temporary one by default. */
   records?: string;
+  /** The values the records writer redacts from every run. */
+  secrets?: string[];
   log?: Logger;
 };
 
@@ -127,7 +129,7 @@ function setup<B extends InMemoryBoard = InMemoryBoard>(cards: Card[], dispatche
   const runner = new ControlledRunner();
   const dir = options.records ?? recordsDir();
   const dispatcher = new Dispatcher(board, runner, dispatcherConfig, {
-    records: new RecordsWriter({ dir }),
+    records: new RecordsWriter({ dir, secrets: options.secrets }),
     boardId: BOARD_ID,
     dashboardUrl: options.dashboardUrl,
     publisher: options.publisher,
@@ -615,6 +617,64 @@ describe("Dispatcher records", () => {
       "dispatcher cancel: Agent stopped: card was moved to a state the dispatcher does not watch",
       'dispatcher comment: Posted "Agent stopped"',
     ]);
+  });
+
+  it("mixes the agent's events with the dispatcher's, in the order they happened", async () => {
+    const { runner, reader, dispatcher } = setup([card("1")], config(), { publisher: new FakePublisher() });
+    await dispatcher.tick();
+    const { job } = runner.runFor("1");
+
+    // As the runner forwards Sandcastle's stream: without waiting for each write.
+    void job.run?.append({ source: "agent", kind: "text", text: "Reading the card." });
+    void job.run?.append({ source: "agent", kind: "tool", tool: "Bash", text: "npm test" });
+    void job.run?.append({ source: "agent", kind: "raw", text: '{"type":"result"}' });
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(await timelineOf(reader)).toEqual([
+      'dispatcher claim: Claimed: "Ready" -> "In Progress" (sonnet@claude, local sandbox)',
+      'dispatcher comment: Posted "Run started"',
+      "agent text: Reading the card.",
+      "agent tool: npm test",
+      'agent raw: {"type":"result"}',
+      "dispatcher outcome: Agent reported done",
+      "dispatcher publish: Published https://github.com/Sy1v4in/psst/pull/9",
+      "dispatcher comment: Posted the agent's report",
+      'dispatcher move: Moved to "In Review"',
+    ]);
+  });
+
+  it("redacts the gateway credential from every event, the dispatcher's own included", async () => {
+    const { runner, reader, dispatcher } = setup([card("1")], config(), { secrets: ["sk-ant-api03-secret"] });
+    await dispatcher.tick();
+    const { job } = runner.runFor("1");
+
+    await job.run?.append({ source: "agent", kind: "text", text: "export ANTHROPIC_API_KEY=sk-ant-api03-secret" });
+    await job.run?.append({ source: "agent", kind: "tool", tool: "sk-ant-api03-secret", text: "curl -H 'x-api-key: sk-ant-api03-secret'" });
+    runner.runFor("1").crash(new Error("401 for key sk-ant-api03-secret"));
+    await dispatcher.idle();
+
+    const timeline = (await reader.readRun("acme/menu/MEN-1/1"))?.timeline ?? [];
+    expect(JSON.stringify(timeline)).not.toContain("sk-ant-api03-secret");
+    expect(timeline.slice(2).map(({ kind, tool, text }) => ({ kind, tool, text }))).toEqual([
+      { kind: "text", tool: undefined, text: "export ANTHROPIC_API_KEY=[redacted]" },
+      { kind: "tool", tool: "[redacted]", text: "curl -H 'x-api-key: [redacted]'" },
+      { kind: "outcome", tool: undefined, text: "Agent failed: 401 for key [redacted]" },
+      { kind: "comment", tool: undefined, text: 'Posted "Agent failed"' },
+      { kind: "move", tool: undefined, text: 'Moved to "Blocked"' },
+    ]);
+  });
+
+  it("redacts the values a run injects into its sandbox from then on, without touching other runs", async () => {
+    const { runner, reader, dispatcher } = setup([card("1"), card("2")]);
+    await dispatcher.tick();
+
+    runner.runFor("1").job.run?.addSecrets(["iap-bearer-for-run-1", "1"]);
+    await runner.runFor("1").job.run?.append({ source: "agent", kind: "raw", text: "Bearer iap-bearer-for-run-1, attempt 1" });
+    await runner.runFor("2").job.run?.append({ source: "agent", kind: "raw", text: "iap-bearer-for-run-1" });
+
+    expect((await timelineOf(reader, "acme/menu/MEN-1/1")).at(-1)).toBe("agent raw: Bearer [redacted], attempt 1");
+    expect((await timelineOf(reader, "acme/menu/MEN-2/1")).at(-1)).toBe("agent raw: iap-bearer-for-run-1");
   });
 
   it("runs the agent and reports on the card when the records cannot be written", async () => {

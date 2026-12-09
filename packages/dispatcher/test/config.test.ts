@@ -34,6 +34,13 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...required, MAX_CONCURRENT: "2.5" })).toThrow("MAX_CONCURRENT must be a positive integer");
   });
 
+  it("hands the records the gateway credential to redact", () => {
+    expect(loadConfig(required).secrets).toEqual(["sk-ant-test"]);
+    expect(
+      loadConfig({ ...required, MODEL_GATEWAY: "litellm", LITELLM_BASE_URL: "https://litellm.example", LITELLM_API_KEY: "sk-litellm-vk" }).secrets,
+    ).toEqual(["sk-litellm-vk"]);
+  });
+
   it("keeps the records in the user's data directory and posts no run links by default", () => {
     const config = loadConfig({ ...required, XDG_DATA_HOME: "/data" });
 

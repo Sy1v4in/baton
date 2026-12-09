@@ -61,6 +61,8 @@ describe("claude harness", () => {
         sessionStorage: { sandboxProjectsDir: join(configDir, "projects") },
       },
     });
+    // The records redact them, the per-run bearer included.
+    expect(run.secrets).toEqual(["vk", "fresh"]);
     await run.dispose();
   });
 

@@ -38,6 +38,15 @@ describe("pi harness", () => {
     expect(existsSync(configDir)).toBe(false);
   });
 
+  it("names the credentials it hands the sandbox, even those only written to config files, for the records to redact", async () => {
+    const { pi, skillsPool } = await harness();
+
+    const run = await pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: [] } });
+
+    expect(run.secrets).toEqual(["vk", "iap"]);
+    await run.dispose();
+  });
+
   it("writes no config files for a gateway pi reaches through env, but still stages the extensions", async () => {
     const { pi, skillsPool } = await harness({ gateway: "openrouter", apiKey: "sk-or" });
 
