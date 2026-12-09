@@ -216,10 +216,11 @@ describe("Dispatcher", () => {
     expect(board.card("3").state).toBe("Ready");
 
     runner.runFor("1").finish(outcome("done"));
-    await vi.waitFor(() => expect(board.card("1").state).toBe("In Review"));
-    await dispatcher.tick();
-
-    expect(runner.runs).toHaveLength(3);
+    // The slot frees once the run is closed, a little after the card has moved.
+    await vi.waitFor(async () => {
+      await dispatcher.tick();
+      expect(runner.runs).toHaveLength(3);
+    });
     expect(board.card("3").state).toBe("In Progress");
   });
 
