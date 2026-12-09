@@ -1,10 +1,10 @@
-import { PageMessage } from "@/components/PageMessage";
+import { RecentRuns } from "@/components/RecentRuns";
 
-/** `/`: the board status panels and the recent runs land here. */
+/** `/`: the control room. Each section is its own component; the board status panels go above the recent runs. */
 export function HomePage() {
   return (
-    <PageMessage title="Control room">
-      Board status panels and recent runs are not built yet. Open a run from the link on its card.
-    </PageMessage>
+    <div className="space-y-6">
+      <RecentRuns />
+    </div>
   );
 }

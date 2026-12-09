@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import { Link } from "wouter";
 import type { RunRecord } from "../../../../shared/runs.ts";
+import { ExternalLink, PullRequestLink } from "@/components/ExternalLink";
 import { Mono } from "@/components/Mono";
+import { CardLink } from "@/components/RecordLinks";
 import { Card, CardContent } from "@/components/ui/card";
 import { dateTime, duration } from "@/lib/format";
-import { cardHref } from "@/links";
 import { RunOutcomeBadge } from "./RunOutcomeBadge";
 
 /** The run's header grid (prototype variant A): who ran what, where, when, and what came out of it. */
@@ -19,9 +19,7 @@ export function RunHeader({ run }: { run: RunRecord }) {
       <Card size="sm">
         <CardContent className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
           <Field label="Card">
-            <Link className="hover:underline" href={cardHref(run.repository, run.cardKey)}>
-              <Mono>{run.cardKey}</Mono>
-            </Link>
+            <CardLink repository={run.repository} cardKey={run.cardKey} />
             {run.cardUrl && (
               <>
                 {" · "}
@@ -51,7 +49,7 @@ export function RunHeader({ run }: { run: RunRecord }) {
             {run.commits.length > 0 ? <Mono>{run.commits.map((sha) => sha.slice(0, 7)).join(", ")}</Mono> : "none"}
           </Field>
           <Field label="Pull request">
-            {run.pullRequestUrl ? <ExternalLink href={run.pullRequestUrl}>{pullRequestLabel(run.pullRequestUrl)}</ExternalLink> : "—"}
+            {run.pullRequestUrl ? <PullRequestLink url={run.pullRequestUrl} /> : "—"}
           </Field>
           <Field label="Summary" wide>
             {run.summary ?? "—"}
@@ -69,18 +67,4 @@ function Field({ label, children, wide = false }: { label: string; children: Rea
       <div className={wide ? "whitespace-pre-wrap" : "truncate"}>{children}</div>
     </div>
   );
-}
-
-function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a className="text-sky-600 hover:underline dark:text-sky-400" href={href} target="_blank" rel="noreferrer">
-      {children}
-    </a>
-  );
-}
-
-/** `#7` for a GitHub pull request URL, else the URL itself. */
-function pullRequestLabel(url: string): string {
-  const number = /\/pull\/(\d+)\/?$/.exec(url)?.[1];
-  return number ? `#${number}` : url;
 }
