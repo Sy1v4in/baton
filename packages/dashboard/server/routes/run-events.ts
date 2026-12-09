@@ -1,12 +1,8 @@
 import type { ServerResponse } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { ApiError } from "../../shared/api.ts";
 import type { RunEventName } from "../../shared/runs.ts";
-import { type Route, type RouteContext, sendError } from "../http.ts";
-import { runIdOf } from "./runs.ts";
-
-/** How long a browser waits before reconnecting a dropped stream. */
-const RETRY_MS = 1000;
+import { openEventStream, type Route, type RouteContext, sendError, sendJson, unreadableRun } from "../http.ts";
+import { runIdOfParams } from "./runs.ts";
 
 export const runEventRoutes: Route[] = [{ method: "GET", path: "/api/runs/:owner/:repo/:cardKey/:n/events", handle: followRun }];
 
@@ -17,7 +13,7 @@ export const runEventRoutes: Route[] = [{ method: "GET", path: "/api/runs/:owner
  * `?offset=` (the one the run's detail gave), or from the start.
  */
 async function followRun({ request, response, url, params, reader, log, followIntervalMs }: RouteContext): Promise<void> {
-  const id = runIdOf(params);
+  const id = runIdOfParams(params);
   const lastEventId = request.headers["last-event-id"];
   const given = (Array.isArray(lastEventId) ? lastEventId[0] : lastEventId) ?? url.searchParams.get("offset") ?? "0";
   if (!/^\d+$/.test(given)) {
@@ -31,22 +27,17 @@ async function followRun({ request, response, url, params, reader, log, followIn
       return;
     }
   } catch (error) {
-    log(`run ${id}: unreadable records: ${(error as Error).message}`);
-    sendError(response, 500, `the records of run ${id} are unreadable`);
+    sendJson(response, 500, unreadableRun(log, id, error));
     return;
   }
 
-  const hungUp = new AbortController();
-  // Fires when the client hangs up (or once the stream is over).
-  response.on("close", () => hungUp.abort());
-  response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive" });
-  response.write(`retry: ${RETRY_MS}\n\n`);
+  const hungUp = openEventStream(response);
   try {
-    while (!hungUp.signal.aborted) {
+    while (!hungUp.aborted) {
       // The record first: a run is closed after its last event, so a closed record means the timeline is complete.
       const run = await reader.readRunRecord(id);
       const chunk = await reader.readTimeline(id, offset);
-      if (hungUp.signal.aborted) break;
+      if (hungUp.aborted) break;
       if (chunk.events.length > 0) {
         offset = chunk.offset;
         send(response, "timeline", offset, chunk.events);
@@ -55,13 +46,10 @@ async function followRun({ request, response, url, params, reader, log, followIn
         send(response, "closed", offset, run);
         break;
       }
-      await sleep(followIntervalMs, undefined, { signal: hungUp.signal });
+      await sleep(followIntervalMs, undefined, { signal: hungUp });
     }
   } catch (error) {
-    if (!hungUp.signal.aborted) {
-      log(`run ${id}: unreadable records: ${(error as Error).message}`);
-      send(response, "failed", offset, { error: `the records of run ${id} are unreadable` } satisfies ApiError);
-    }
+    if (!hungUp.aborted) send(response, "failed", offset, unreadableRun(log, id, error));
   }
   response.end();
 }

@@ -57,3 +57,27 @@ export function sendJson(response: ServerResponse, status: number, body: unknown
 export function sendError(response: ServerResponse, status: number, message: string): void {
   sendJson(response, status, { error: message } satisfies ApiError);
 }
+
+/**
+ * Logs why a run's records cannot be read (the reader refuses a file it cannot parse) and returns what the client
+ * is told: the run is named, the other runs keep being served.
+ */
+export function unreadableRun(log: (line: string) => void, id: string, error: unknown): ApiError {
+  log(`run ${id}: unreadable records: ${error instanceof Error ? error.message : String(error)}`);
+  return { error: `the records of run ${id} are unreadable` };
+}
+
+/** How long a browser waits before reconnecting a dropped stream. */
+const RETRY_MS = 1000;
+
+/**
+ * Starts a Server-Sent Events response. The returned signal aborts when the client hangs up (or once the stream
+ * is over), which stops the stream's follow loop.
+ */
+export function openEventStream(response: ServerResponse): AbortSignal {
+  const hungUp = new AbortController();
+  response.on("close", () => hungUp.abort());
+  response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive" });
+  response.write(`retry: ${RETRY_MS}\n\n`);
+  return hungUp.signal;
+}

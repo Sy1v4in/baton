@@ -12,7 +12,7 @@ export class ApiRequestError extends Error {
 }
 
 /** GETs `path` on the dashboard's API (`/api/...`) and returns its JSON body. Throws `ApiRequestError` on non-2xx. */
-export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, { headers: { accept: "application/json" }, signal });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as ApiError | null;

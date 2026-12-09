@@ -1,10 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { type CardVerdict, type DispatcherStatus, isStale, type RecordsReader } from "@kanban-agents/dispatcher-records";
 import type { BoardStatus, BoardsResponse, IgnoredGroup } from "../../shared/boards.ts";
-import { type Route, type RouteContext, sendError, sendJson } from "../http.ts";
-
-/** How long a browser waits before reconnecting a dropped stream. */
-const RETRY_MS = 1000;
+import { openEventStream, type Route, type RouteContext, sendError, sendJson } from "../http.ts";
 
 export const boardRoutes: Route[] = [
   { method: "GET", path: "/api/boards", handle: getBoards },
@@ -12,7 +9,7 @@ export const boardRoutes: Route[] = [
 ];
 
 /** Every board as its panel shows it, judged at `nowMs`. */
-export async function boardsAt(reader: RecordsReader, nowMs: number): Promise<BoardsResponse> {
+async function boardsAt(reader: RecordsReader, nowMs: number): Promise<BoardsResponse> {
   return { boards: (await reader.listStatuses()).map((status) => boardStatus(status, nowMs)) };
 }
 
@@ -56,18 +53,15 @@ async function getBoards({ reader, response, now, log }: RouteContext): Promise<
  * board, so a client never merges anything and a reconnect needs no resume point.
  */
 async function followBoards({ response, reader, now, log, followIntervalMs }: RouteContext): Promise<void> {
-  const hungUp = new AbortController();
-  response.on("close", () => hungUp.abort());
-  response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive" });
-  response.write(`retry: ${RETRY_MS}\n\n`);
+  const hungUp = openEventStream(response);
   let sent: string | undefined;
   let failure: string | undefined;
   try {
-    while (!hungUp.signal.aborted) {
+    while (!hungUp.aborted) {
       try {
         const payload = JSON.stringify(await boardsAt(reader, now()));
         failure = undefined;
-        if (payload !== sent && !hungUp.signal.aborted) {
+        if (payload !== sent && !hungUp.aborted) {
           response.write(`data: ${payload}\n\n`);
           sent = payload;
         }
@@ -77,10 +71,10 @@ async function followBoards({ response, reader, now, log, followIntervalMs }: Ro
         if (message !== failure) log(`dispatcher statuses: unreadable records: ${message}`);
         failure = message;
       }
-      await sleep(followIntervalMs, undefined, { signal: hungUp.signal });
+      await sleep(followIntervalMs, undefined, { signal: hungUp });
     }
   } catch (error) {
-    if (!hungUp.signal.aborted) throw error;
+    if (!hungUp.aborted) throw error;
   }
   response.end();
 }

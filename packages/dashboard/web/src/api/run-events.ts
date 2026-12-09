@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ApiError } from "../../../shared/api.ts";
 import type { RunDetail, RunEventName, RunRecord, TimelineEvent } from "../../../shared/runs.ts";
-import { runPath } from "./runs.ts";
+import { runApiPath } from "./runs.ts";
 
 /**
  * Where the page stands with the run's event stream: `connecting` then `live` while the run is open,
@@ -24,7 +24,7 @@ export function useLiveRun(id: string, detail: RunDetail): LiveRun {
   useEffect(() => {
     setLive({ run: detail.run, timeline: detail.timeline, stream: open ? "connecting" : "closed" });
     if (!open) return;
-    const source = new EventSource(`${runPath(id)}/events?offset=${detail.offset}`);
+    const source = new EventSource(`${runApiPath(id)}/events?offset=${detail.offset}`);
     const on = (event: RunEventName, handle: (data: unknown) => void) =>
       source.addEventListener(event, (message) => handle(JSON.parse((message as MessageEvent<string>).data)));
 

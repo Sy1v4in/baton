@@ -1,3 +1,5 @@
+import { runPath } from "@kanban-agents/dispatcher-records/schemas";
+
 /** Hrefs of the SPA's pages. Ids and keys keep their `/` as path separators; each segment is encoded. */
 
 export function encodeSegments(path: string): string {
@@ -15,9 +17,8 @@ export function decodeSegments(path: string): string {
 
 export const homeHref = "/";
 
-export function runHref(id: string): string {
-  return `/runs/${encodeSegments(id)}`;
-}
+/** The run's page: the same path the run links on cards point to. */
+export const runHref = runPath;
 
 export function cardHref(repository: string, cardKey: string): string {
   return `/cards/${encodeSegments(repository)}/${encodeURIComponent(cardKey)}`;
