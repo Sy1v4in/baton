@@ -8,12 +8,12 @@ import { dateTime, duration } from "@/lib/format";
 import { RunOutcomeBadge } from "./RunOutcomeBadge";
 
 /** The run's header grid (prototype variant A): who ran what, where, when, and what came out of it. */
-export function RunHeader({ run }: { run: RunRecord }) {
+export function RunHeader({ run, presumedInterrupted = false }: { run: RunRecord; presumedInterrupted?: boolean }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-baseline gap-3">
         <h1 className="text-xl font-semibold">{run.cardTitle}</h1>
-        <RunOutcomeBadge outcome={run.outcome} />
+        <RunOutcomeBadge outcome={run.outcome} presumedInterrupted={presumedInterrupted} />
         <Mono className="text-muted-foreground">{run.id}</Mono>
       </div>
       <Card size="sm">
@@ -40,7 +40,7 @@ export function RunHeader({ run }: { run: RunRecord }) {
           <Field label="Ended">{run.endedAt ? dateTime(run.endedAt) : "—"}</Field>
           <Field label="Duration">{run.endedAt ? duration(run.startedAt, run.endedAt) : "—"}</Field>
           <Field label="Run outcome">
-            <RunOutcomeBadge outcome={run.outcome} />
+            <RunOutcomeBadge outcome={run.outcome} presumedInterrupted={presumedInterrupted} />
           </Field>
           <Field label="Branch">
             <Mono>{run.branch}</Mono>

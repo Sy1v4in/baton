@@ -10,8 +10,18 @@ const OUTCOME_TONE: Record<RunOutcome, string> = {
   interrupted: "bg-violet-500/10 text-violet-700 dark:text-violet-400",
 };
 
-/** The run outcome, or `running` for a run the dispatcher has not closed. */
-export function RunOutcomeBadge({ outcome }: { outcome: RunOutcome | undefined }) {
+/**
+ * The run outcome, or `running` for a run the dispatcher has not closed, or `presumed interrupted` when the server
+ * judged that nobody runs that open run any more (its board's dispatcher stopped ticking).
+ */
+export function RunOutcomeBadge({ outcome, presumedInterrupted = false }: { outcome: RunOutcome | undefined; presumedInterrupted?: boolean }) {
+  if (outcome === undefined && presumedInterrupted) {
+    return (
+      <Badge className={cn(OUTCOME_TONE.interrupted)} title="The board's dispatcher stopped ticking: nobody runs this agent any more">
+        presumed interrupted
+      </Badge>
+    );
+  }
   if (outcome === undefined) {
     return (
       <Badge className="bg-sky-500/10 text-sky-700 dark:text-sky-400">
