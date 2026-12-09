@@ -32,7 +32,8 @@ function LiveRunView({ id, detail }: { id: string; detail: RunDetail }) {
   const { run, timeline, stream, error } = useLiveRun(id, detail);
   return (
     <div className="space-y-4">
-      <RunHeader run={run} />
+      {/* Judged when the page loaded; once the stream brings the run's closure, the badge shows its outcome. */}
+      <RunHeader run={run} presumedInterrupted={detail.presumedInterrupted} />
       <Timeline events={timeline} stream={stream} error={error} />
     </div>
   );
