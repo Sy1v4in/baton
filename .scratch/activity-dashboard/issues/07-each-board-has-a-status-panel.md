@@ -6,12 +6,12 @@ The server derives liveness (stale after two poll intervals) and marks an open r
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done (merged into `feat/activity-dashboard`)
 
-- [ ] The dispatcher status is rewritten every tick, including after a failed poll (message and consecutive count) and a failed base fetch
-- [ ] Running cards link to their run; waiting cards name why they wait
-- [ ] A second dispatcher on this host refuses a board whose status is fresh and owned by another live process, and starts when the status is stale
-- [ ] `/api/boards` reports a board as stale after two poll intervals without a tick, and the panel flags it as stopped or stuck
-- [ ] An open run on a stale board is shown as presumed interrupted on its page
-- [ ] The home page updates live from the status stream
-- [ ] Dispatcher-to-records tests cover the status and the guard; API tests cover liveness and presumed interruption
+- [x] The dispatcher status is rewritten every tick, including after a failed poll (message and consecutive count) and a failed base fetch
+- [x] Running cards link to their run; waiting cards name why they wait
+- [x] A second dispatcher on this host refuses a board whose status is fresh and owned by another live process, and starts when the status is stale
+- [x] `/api/boards` reports a board as stale after two poll intervals without a tick, and the panel flags it as stopped or stuck
+- [x] An open run on a stale board is shown as presumed interrupted on its page
+- [ ] The home page updates live from the status stream — unverified: typechecked and built; not exercised in a browser
+- [x] Dispatcher-to-records tests cover the status and the guard; API tests cover liveness and presumed interruption

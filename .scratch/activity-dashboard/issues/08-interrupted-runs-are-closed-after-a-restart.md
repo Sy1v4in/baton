@@ -4,10 +4,10 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-agent
+**Status:** done (merged into `feat/activity-dashboard`)
 
-- [ ] Runs left open by a previous process are closed as `interrupted` at startup, whatever their card's current state
-- [ ] Runs closed normally are left untouched by the sweep
-- [ ] The stale-claim comment carries the link to the card's latest run when `DASHBOARD_URL` is set
-- [ ] After a restart, the formerly presumed-interrupted run shows as `interrupted`
-- [ ] Dispatcher-to-records tests cover the sweep and the stale-claim link
+- [x] Runs left open by a previous process are closed as `interrupted` at startup, whatever their card's current state
+- [x] Runs closed normally are left untouched by the sweep
+- [x] The stale-claim comment carries the link to the card's latest run when `DASHBOARD_URL` is set
+- [x] After a restart, the formerly presumed-interrupted run shows as `interrupted`
+- [x] Dispatcher-to-records tests cover the sweep and the stale-claim link

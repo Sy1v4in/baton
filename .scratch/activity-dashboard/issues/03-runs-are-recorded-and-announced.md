@@ -6,13 +6,13 @@ This introduces the `dispatcher-records` package: the record schemas, the writer
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done (merged into `feat/activity-dashboard`)
 
-- [ ] A claimed card gets a run whose metadata and timeline the reader returns, with id `<owner>/<repo>/<card-key>/<n>`
-- [ ] A second run of the same card gets `n + 1`; cards with the same key in two repositories never share a run
-- [ ] Each of `done`, `blocked`, `failed` (crash and publishing failure) and `stopped` closes the run with that outcome and the matching details
-- [ ] The dispatcher's events appear on the timeline in order
-- [ ] A "Run started" comment is posted at claim on both boards; Linear no longer posts the old claim comment
-- [ ] With `DASHBOARD_URL` set, "Run started" and every outcome, stop, failure and publishing-failure comment end with the run link; without it, no link is posted
-- [ ] A failure to write the records or to post "Run started" is logged and never loses the run (same rule as the claim markers)
-- [ ] Tests drive the dispatcher with the in-memory board, the controlled runner and the real writer on a temporary directory, and assert through the reader and the board's comments
+- [x] A claimed card gets a run whose metadata and timeline the reader returns, with id `<owner>/<repo>/<card-key>/<n>`
+- [x] A second run of the same card gets `n + 1`; cards with the same key in two repositories never share a run
+- [x] Each of `done`, `blocked`, `failed` (crash and publishing failure) and `stopped` closes the run with that outcome and the matching details
+- [x] The dispatcher's events appear on the timeline in order
+- [x] A "Run started" comment is posted at claim on both boards; Linear no longer posts the old claim comment
+- [x] With `DASHBOARD_URL` set, "Run started" and every outcome, stop, failure and publishing-failure comment end with the run link; without it, no link is posted
+- [x] A failure to write the records or to post "Run started" is logged and never loses the run (same rule as the claim markers)
+- [x] Tests drive the dispatcher with the in-memory board, the controlled runner and the real writer on a temporary directory, and assert through the reader and the board's comments

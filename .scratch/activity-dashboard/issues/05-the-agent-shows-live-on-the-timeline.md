@@ -4,11 +4,11 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done (merged into `feat/activity-dashboard`)
 
-- [ ] Agent `text` and `toolCall` events, and `raw` lines, land on the run's timeline in order, next to the dispatcher's events
-- [ ] The Sandcastle log file is written inside the run's directory
-- [ ] A secret value injected into the sandbox never appears in the timeline on disk, even when the agent prints it
-- [ ] `GET /api/runs/<run id>/events` streams new timeline events and the run's closure; a reconnecting client does not miss or duplicate events
-- [ ] The run page appends events live, filters by source, and shows raw lines only when asked
-- [ ] Runner tests (injectable `runAgent`) show stream events reaching the run's sink; dispatcher-to-records tests cover redaction; API tests cover the stream
+- [x] Agent `text` and `toolCall` events, and `raw` lines, land on the run's timeline in order, next to the dispatcher's events
+- [x] The Sandcastle log file is written inside the run's directory
+- [x] A secret value injected into the sandbox never appears in the timeline on disk, even when the agent prints it
+- [x] `GET /api/runs/<run id>/events` streams new timeline events and the run's closure; a reconnecting client does not miss or duplicate events
+- [ ] The run page appends events live, filters by source, and shows raw lines only when asked — unverified: typechecked and built; not exercised in a browser
+- [x] Runner tests (injectable `runAgent`) show stream events reaching the run's sink; dispatcher-to-records tests cover redaction; API tests cover the stream
