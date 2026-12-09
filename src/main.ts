@@ -8,6 +8,7 @@ import { LinearBoard } from "./boards/linear.ts";
 import type { AppConfig } from "./config.ts";
 import { loadConfig } from "./config.ts";
 import { Dispatcher } from "./dispatcher.ts";
+import { networkFailure } from "./network.ts";
 import { validateConfig } from "./rules.ts";
 import { defaultSandboxes, SandcastleRunner } from "./runner.ts";
 import { GitHubPublisher } from "./publisher.ts";
@@ -75,8 +76,19 @@ async function assertWorktree(repoPath: string): Promise<void> {
 }
 
 while (!shutdown.signal.aborted) {
-  await dispatcher.tick().catch((error: unknown) => console.error("Poll failed:", error));
-  await sleep(config.pollIntervalMs, undefined, { signal: shutdown.signal }).catch(() => undefined);
+  try {
+    await dispatcher.tick();
+  } catch (error) {
+    // A dropped connection is transient and the next poll reads the board again: one line is enough.
+    const failure = networkFailure(error);
+    if (failure) console.warn(`Poll failed (network: ${failure}), retrying next poll`);
+    else console.error("Poll failed:", error);
+  }
+  try {
+    await sleep(config.pollIntervalMs, undefined, { signal: shutdown.signal });
+  } catch {
+    // Shutdown aborted the wait; the loop condition ends the polling.
+  }
 }
 
 console.info("Stopping running agents...");
