@@ -166,9 +166,18 @@ export class Dispatcher {
   /**
    * Called once at startup, before the first tick: refuses the board when another live dispatcher on this host
    * watches it (ADR 0007), else records this dispatcher as the board's. Unlike a tick's status, a failure is fatal.
+   * Then closes as `interrupted` the runs of the board a previous process left open: only once the board is
+   * this dispatcher's, so the runs of another live dispatcher are never touched.
    */
   async takeBoard(): Promise<void> {
     await this.records.takeBoard(this.status([]));
+    try {
+      const interrupted = await this.records.closeOpenRuns(this.boardId);
+      for (const run of interrupted) this.log.warn(`${run.cardKey}: run ${run.id} was left open by a previous dispatcher, closed as interrupted`);
+    } catch (error) {
+      // Records are for the operator: a run left open only looks presumed interrupted on the dashboard.
+      this.log.warn(`could not close the interrupted runs: ${describe(error)}`);
+    }
   }
 
   /** What the dispatcher sees now: its slots, its latest base fetch and poll failure, and the verdict on each card. */
@@ -214,16 +223,33 @@ export class Dispatcher {
     }
   }
 
-  /** A card left in a claim state with no agent behind it (restart, failed update): comment and block it. */
+  /**
+   * A card left in a claim state with no agent behind it (restart, failed update): comment and block it. Its run is
+   * already closed (by the startup sweep, or by its own ending), so the comment only links to the card's latest run.
+   */
   private async staleClaim(card: Card, rule: Rule): Promise<void> {
     this.log.warn(`${card.key}: stale claim in "${card.state}", moving to "${rule.failure}"`);
     await this.board.comment(
       card.id,
       "No agent is working on this card (dispatcher restart or failed update). Work may exist on the branch. " +
-        `Move the card back to "${rule.trigger}" to dispatch it again.`,
+        `Move the card back to "${rule.trigger}" to dispatch it again.${await this.latestRunLink(card)}`,
       rule.role,
     );
     await this.board.moveCard(card.id, rule.failure);
+  }
+
+  /** The link to the card's latest run, or nothing without a dashboard URL or a recorded run. */
+  private async latestRunLink(card: Card): Promise<string> {
+    if (!this.dashboardUrl) return "";
+    let runId: string | null;
+    try {
+      runId = await this.records.latestRunId(card.repository, card.key);
+    } catch (error) {
+      // Records are for the operator: the comment goes out without its link.
+      this.log.warn(`${card.key}: could not find the card's latest run: ${describe(error)}`);
+      return "";
+    }
+    return runId ? `\n\n[Open the run](${runUrl(this.dashboardUrl, runId)})` : "";
   }
 
   private async start(card: Card, rule: Rule): Promise<void> {

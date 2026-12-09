@@ -3,6 +3,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { cardDir, RUN_FILE, runId, SANDCASTLE_LOG_FILE, statusDir, statusFile, TIMELINE_FILE } from "./layout.ts";
 import { isStale } from "./liveness.ts";
+import { RecordsReader } from "./reader.ts";
 import { Redactor } from "./redaction.ts";
 import {
   type DispatcherStatus,
@@ -29,6 +30,9 @@ export type RecordsWriterOptions = {
   /** The clock stamping each dispatcher status; the system clock by default. */
   now?: () => Date;
 };
+
+/** The timeline event and the summary of a run closed by the startup sweep. */
+const INTERRUPTED = "Interrupted: the dispatcher stopped while the run was open";
 
 /** A dispatcher status as the dispatcher sees it; the writer stamps its process and the tick time. */
 export type NewStatus = Omit<DispatcherStatus, "host" | "pid" | "lastTickAt">;
@@ -110,6 +114,34 @@ export class RecordsWriter {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Closes as `interrupted` every run of the board still open, each after a timeline event saying so, and returns
+   * them closed. Called once at startup, after the board is taken: no agent outlives its dispatcher, so an open run
+   * of the board can only have been left by a process that died. Runs of other boards are left to their dispatcher.
+   */
+  async closeOpenRuns(boardId: string): Promise<RunRecord[]> {
+    const open = (await new RecordsReader({ dir: this.dir }).listRuns()).filter(
+      (run) => run.boardId === boardId && run.outcome === undefined,
+    );
+    const closed: RunRecord[] = [];
+    for (const run of open) {
+      const runDir = join(cardDir(this.dir, run.repository, run.cardKey), String(run.n));
+      const at = new Date().toISOString();
+      const event = timelineEventSchema.parse({ at, source: "dispatcher", kind: "outcome", text: INTERRUPTED });
+      await appendFile(join(runDir, TIMELINE_FILE), `${JSON.stringify(event)}\n`);
+      const record = runRecordSchema.parse({ ...run, outcome: "interrupted", endedAt: at, summary: INTERRUPTED });
+      await writeAtomically(join(runDir, RUN_FILE), record);
+      closed.push(record);
+    }
+    return closed;
+  }
+
+  /** The id of the card's most recent run, or null when none is recorded: what a stale-claim comment links to. */
+  async latestRunId(repository: string, cardKey: string): Promise<string | null> {
+    const [latest] = await new RecordsReader({ dir: this.dir }).listRuns({ repository, cardKey });
+    return latest?.id ?? null;
   }
 
   /** Opens the card's next run: `<n>` is one more than the highest run already recorded for the card. */

@@ -78,6 +78,19 @@ describe("GET /api/runs/<run id>", () => {
     it("leaves a closed run alone, even on a stale board", async () => {
       expect(await presumedInterrupted({ open: false, boardAgeMs: 2 * POLL_INTERVAL_MS + 1 })).toBe(false);
     });
+
+    it("shows the run as interrupted once the restarted dispatcher has swept it", async () => {
+      const server = await dashboard({ now: () => TICK + 2 * POLL_INTERVAL_MS + 1 });
+      await server.writer.openRun(newRun({ boardId: "linear:MEN" }));
+      await dispatcherAt(server, () => TICK).writeStatus(newStatus({ boardId: "linear:MEN", pollIntervalMs: POLL_INTERVAL_MS }));
+      expect((await (await server.get("/api/runs/acme/menu/MEN-1/1")).json()).presumedInterrupted).toBe(true);
+
+      await server.writer.closeOpenRuns("linear:MEN");
+
+      const body = await (await server.get("/api/runs/acme/menu/MEN-1/1")).json();
+      expect(body.run.outcome).toBe("interrupted");
+      expect(body.presumedInterrupted).toBe(false);
+    });
   });
 
   it("answers 404 for a run that is not recorded", async () => {
