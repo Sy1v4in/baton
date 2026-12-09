@@ -217,4 +217,13 @@ describe("originRepository", () => {
       );
     },
   );
+
+  it("never prints the credentials of a refused origin remote", async () => {
+    const refused = originRepository(checkoutWithOrigin("https://x-access-token:ghp_secret@gitlab.com/acme/group/menu.git"));
+
+    await expect(refused).rejects.toThrow(
+      "the origin remote of REPO_PATH does not name an owner/repo repository: https://gitlab.com/acme/group/menu.git",
+    );
+    await expect(refused).rejects.not.toThrow("ghp_secret");
+  });
 });
