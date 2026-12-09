@@ -21,6 +21,11 @@ export type HarnessJob = {
  * once the sandbox env is known, and disposes of the staging when the run is over, whatever its outcome.
  */
 export type PreparedRun = SandboxExtras & {
+  /**
+   * The credential values the run hands the sandbox, wherever they go (env or staged config files), so the
+   * records can redact them: the env alone misses a credential written to a file.
+   */
+  secrets: string[];
   agent(env: Record<string, string>): AgentProvider;
   dispose(): Promise<void>;
 };

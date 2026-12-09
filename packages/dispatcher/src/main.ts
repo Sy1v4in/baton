@@ -60,7 +60,7 @@ const publisher =
       })
     : undefined;
 const dispatcher = new Dispatcher(board, runner, config.dispatcher, {
-  records: new RecordsWriter({ dir: config.recordsDir }),
+  records: new RecordsWriter({ dir: config.recordsDir, secrets: config.secrets }),
   boardId: boardId(config.board),
   dashboardUrl: config.dashboardUrl,
   publisher,

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { claudeCode } from "@ai-hero/sandcastle";
-import { type ModelAccess, resolveAccess } from "../../model-access.ts";
+import { accessSecrets, type ModelAccess, resolveAccess } from "../../model-access.ts";
 import type { Harness, HarnessModule } from "../harness.ts";
 import { copyPoolEntries, stageConfigHome } from "../staging.ts";
 import { claudeAccessEnv } from "./access.ts";
@@ -29,7 +29,8 @@ export function createClaudeHarness({ access, settings = { modelAliases: {} }, p
     name: "claude",
     sandboxes: ["local", "cloud"],
     async prepare({ rule, skills }) {
-      const reach = claudeAccessEnv(await resolveAccess(access));
+      const resolved = await resolveAccess(access);
+      const reach = claudeAccessEnv(resolved);
       // Without skills there is nothing to stage: Claude keeps its default home inside the sandbox.
       const home =
         skills.names.length > 0
@@ -39,6 +40,7 @@ export function createClaudeHarness({ access, settings = { modelAliases: {} }, p
       return {
         mounts: home ? [{ hostPath: home.root, sandboxPath: home.root }] : [],
         env,
+        secrets: accessSecrets(resolved),
         agent(sandboxEnv) {
           // The gateway was chosen at startup: its env wins over anything the sandbox brings.
           const agentEnv = { ...sandboxEnv, ...settings.modelAliases, ...reach };

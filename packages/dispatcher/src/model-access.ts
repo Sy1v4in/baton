@@ -88,6 +88,18 @@ export async function resolveAccess(access: ModelAccess): Promise<ResolvedAccess
   return { ...rest, bearer: stdout.trim() || undefined };
 }
 
+/** The credential values an access carries: what must never reach the records. */
+export function accessSecrets(access: ModelAccess | ResolvedAccess): string[] {
+  switch (access.gateway) {
+    case "anthropic":
+      return ["apiKey" in access.credential ? access.credential.apiKey : access.credential.oauthToken];
+    case "openrouter":
+      return [access.apiKey];
+    case "litellm":
+      return [access.virtualKey, "bearer" in access ? access.bearer : undefined].filter((value) => value !== undefined);
+  }
+}
+
 /**
  * How a LiteLLM proxy is authenticated. LiteLLM reads the virtual key from `Authorization: Bearer` by
  * default; an IAP in front of it claims that header for its own bearer, so the key moves to

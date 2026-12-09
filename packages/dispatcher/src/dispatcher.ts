@@ -2,7 +2,19 @@ import type { NewEvent, RecordsWriter, RunClosing, RunHandle } from "@kanban-age
 import type { Board, Card } from "./board.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
 
-export type AgentJob = { card: Card; rule: Rule; target: SandboxTarget };
+/**
+ * Where a running agent's activity goes: its run's timeline (agent events), the values to redact from it, and
+ * the file Sandcastle logs to, inside the run's directory.
+ */
+export type RunSink = Pick<RunHandle, "append" | "addSecrets" | "sandcastleLog">;
+
+export type AgentJob = {
+  card: Card;
+  rule: Rule;
+  target: SandboxTarget;
+  /** The run's records; absent when they could not be opened, which never stops the agent. */
+  run?: RunSink;
+};
 
 export type AgentOutcome = {
   status: "done" | "blocked";
@@ -167,7 +179,7 @@ export class Dispatcher {
       this.log.warn(`${card.key}: could not announce the run: ${describe(error)}`);
     }
     this.log.info(`${card.key}: "${rule.trigger}" -> ${rule.role} agent (${rule.harness}, ${target} sandbox)`);
-    job.done = this.execute({ card, rule, target }, job);
+    job.done = this.execute({ card, rule, target, run: job.run }, job);
   }
 
   private async openRun(card: Card, rule: Rule, target: SandboxTarget): Promise<RunHandle | undefined> {
