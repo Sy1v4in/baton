@@ -1,0 +1,94 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { RUN_FILE, runDirOf, runsDir, TIMELINE_FILE } from "./layout.ts";
+import { type RunRecord, runRecordSchema, type TimelineEvent, timelineEventSchema } from "./schemas.ts";
+
+export type RecordsReaderOptions = {
+  /** The records directory (`RECORDS_DIR`) the dispatcher writes. */
+  dir: string;
+};
+
+export type RunFilter = { repository?: string; cardKey?: string };
+
+/** Timeline events read from a byte offset, and the offset to read the next ones from. */
+export type TimelineChunk = { events: TimelineEvent[]; offset: number };
+
+const NEWLINE = 0x0a;
+
+/** The dashboard's side of the records: read-only, and the only code besides the writer that knows the layout. */
+export class RecordsReader {
+  private readonly dir: string;
+
+  constructor(options: RecordsReaderOptions) {
+    this.dir = options.dir;
+  }
+
+  /** Every recorded run matching `filter`, newest first. */
+  async listRuns(filter: RunFilter = {}): Promise<RunRecord[]> {
+    const runs: RunRecord[] = [];
+    for (const runDir of await runDirs(runsDir(this.dir))) {
+      const raw = await readOrNull(join(runDir, RUN_FILE));
+      if (raw === null) continue;
+      const run = runRecordSchema.parse(JSON.parse(raw));
+      if (filter.repository !== undefined && run.repository !== filter.repository) continue;
+      if (filter.cardKey !== undefined && run.cardKey !== filter.cardKey) continue;
+      runs.push(run);
+    }
+    // Runs opened within the same millisecond still list in a stable order.
+    return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.n - a.n || b.id.localeCompare(a.id));
+  }
+
+  /** A run's metadata and its whole timeline, or null when no such run is recorded (or `id` is malformed). */
+  async readRun(id: string): Promise<{ run: RunRecord; timeline: TimelineEvent[] } | null> {
+    const runDir = runDirOf(this.dir, id);
+    if (runDir === null) return null;
+    const raw = await readOrNull(join(runDir, RUN_FILE));
+    if (raw === null) return null;
+    const run = runRecordSchema.parse(JSON.parse(raw));
+    const { events } = await this.readTimeline(id);
+    return { run, timeline: events };
+  }
+
+  /**
+   * The timeline events written after `offset` (a byte offset into the timeline, 0 for the start). Only
+   * complete lines are returned, so following a live run means calling again with the returned offset.
+   */
+  async readTimeline(id: string, offset = 0): Promise<TimelineChunk> {
+    const runDir = runDirOf(this.dir, id);
+    const content = runDir === null ? null : await readBufferOrNull(join(runDir, TIMELINE_FILE));
+    if (content === null) return { events: [], offset };
+    const end = content.lastIndexOf(NEWLINE) + 1;
+    if (end <= offset) return { events: [], offset };
+    const lines = content.subarray(offset, end).toString("utf8").split("\n").filter((line) => line !== "");
+    return { events: lines.map((line) => timelineEventSchema.parse(JSON.parse(line))), offset: end };
+  }
+}
+
+/** `runs/<owner>/<repo>/<card-key>/<n>`: the directories four levels down. Missing levels mean no runs yet. */
+async function runDirs(root: string, depth = 4): Promise<string[]> {
+  if (depth === 0) return [root];
+  let entries;
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  const nested = await Promise.all(
+    entries.filter((entry) => entry.isDirectory()).map((entry) => runDirs(join(root, entry.name), depth - 1)),
+  );
+  return nested.flat();
+}
+
+async function readOrNull(file: string): Promise<string | null> {
+  return (await readBufferOrNull(file))?.toString("utf8") ?? null;
+}
+
+async function readBufferOrNull(file: string): Promise<Buffer | null> {
+  try {
+    return await readFile(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
