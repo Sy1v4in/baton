@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ToolCall } from "../harness.ts";
+import { parseJson } from "../staging.ts";
 
 /**
  * Claude Code's built-in file tools and the input field the timeline shows for each. The tools Sandcastle
@@ -28,13 +29,4 @@ export function parseClaudeLine(line: string): ToolCall[] {
     const text = field === undefined ? undefined : input[field];
     return typeof text === "string" ? [{ tool: name, text }] : [];
   });
-}
-
-/** A line that is not JSON (a log line, a truncated write) holds no tool call. */
-function parseJson(line: string): unknown {
-  try {
-    return JSON.parse(line);
-  } catch {
-    return undefined;
-  }
 }
