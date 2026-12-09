@@ -19,9 +19,9 @@ Le dispatcher commente la carte et la déplace
 
 ## Principes
 
-- **Le kanban est interchangeable.** Le cœur ne connaît que l'interface `Board` (`src/board.ts`) : `states`, `listCards`, `moveCard`, `comment`. Linear est un adaptateur (`src/boards/linear.ts`), GitHub Projects v2 un autre (`src/boards/github.ts`) ; `src/boards/memory.ts` sert aux tests et d'amorce pour un kanban interne. `BOARD=linear|github` choisit l'adaptateur au démarrage.
+- **Le kanban est interchangeable.** Le cœur ne connaît que l'interface `Board` (`packages/dispatcher/src/board.ts`) : `states`, `listCards`, `moveCard`, `comment`. Linear est un adaptateur (`packages/dispatcher/src/boards/linear.ts`), GitHub Projects v2 un autre (`packages/dispatcher/src/boards/github.ts`) ; `packages/dispatcher/src/boards/memory.ts` sert aux tests et d'amorce pour un kanban interne. `BOARD=linear|github` choisit l'adaptateur au démarrage.
 - **Pull plutôt que push.** Le dispatcher lit l'état courant des cartes à chaque tick (level-triggered). Un redémarrage ou un poll manqué se rattrape au tick suivant, sans base de données ni URL publique. Un webhook pourra s'ajouter plus tard comme simple signal de réveil.
-- **Les agents ne touchent pas au kanban.** Ils reçoivent le titre et la description de la carte et rendent un résultat structuré. Pas de token de kanban ni de token GitHub dans la sandbox : le push de la branche et l'ouverture de la PR sont faits par l'hôte (`src/publisher.ts`), après le rapport `done`.
+- **Les agents ne touchent pas au kanban.** Ils reçoivent le titre et la description de la carte et rendent un résultat structuré. Pas de token de kanban ni de token GitHub dans la sandbox : le push de la branche et l'ouverture de la PR sont faits par l'hôte (`packages/dispatcher/src/publisher.ts`), après le rapport `done`.
 - **Jamais de re-run automatique.** Une carte laissée dans un état claim sans agent vivant (redémarrage, échec de mise à jour) est commentée et déplacée en `Blocked` (stale claim). Le seul chemin de re-dispatch est volontaire : remettre la carte dans son état déclencheur.
 
 ## Cycle d'une carte (règle `builder` par défaut)
@@ -33,7 +33,7 @@ Le dispatcher commente la carte et la déplace
 | `In review` | dispatcher | l'agent a rendu `done` ; commentaire avec PR, branche, commits et résumé |
 | `Blocked` | dispatcher | l'agent a rendu `blocked`, a planté, ou la publication a échoué ; commentaire avec la raison |
 
-La condition « non-propriété » s'applique à GitHub : la carte n'a ni assignee ni valeur `Driver`. Les règles sont dans `src/config.ts` (noms d'états calibrés sur les options réelles du board) ; on peut les chaîner : le `success` d'une règle peut être le `trigger` d'une autre (builder, puis reviewer). `validateConfig` refuse au démarrage les configurations ambiguës ou qui boucleraient.
+La condition « non-propriété » s'applique à GitHub : la carte n'a ni assignee ni valeur `Driver`. Les règles sont dans `packages/dispatcher/src/config.ts` (noms d'états calibrés sur les options réelles du board) ; on peut les chaîner : le `success` d'une règle peut être le `trigger` d'une autre (builder, puis reviewer). `validateConfig` refuse au démarrage les configurations ambiguës ou qui boucleraient.
 
 ## Board GitHub (Projects v2)
 
@@ -49,7 +49,7 @@ La condition « non-propriété » s'applique à GitHub : la carte n'a ni assign
 
 Le harnais d'agent est configurable via `AGENT_HARNESS` (défaut `claude`), par règle via le champ `Rule.harness`. En plus de Claude Code, le seam fournit `pi` (mêmes skills `SKILL.md`, reasoning via `AGENT_THINKING`).
 
-L'accès au modèle est indépendant du harnais : `MODEL_GATEWAY` nomme la passerelle (`anthropic`, `openrouter` ou `litellm`) et ses propres variables la décrivent (voir `.env.example`). Chaque harnais la traduit dans son format (`src/harnesses/<nom>/access.ts`) ; aucune autre variable de l'hôte n'entre dans la sandbox, et une combinaison qu'un harnais ne sait pas servir (pi avec un jeton d'abonnement Claude) fait échouer le démarrage (voir `docs/adr/0004-model-access-is-explicit.md`). Chaque harnais est un adapter sous `src/harnesses/<nom>/` qui prépare lui-même son run (config home, skills, capture de session, réglages propres) ; le runner n'en connaît que l'interface (voir `docs/adr/0003-harness-prepares-its-own-run.md`). Les réglages d'un harnais ne sont lus que si une règle tourne dessus : `AGENT_THINKING` invalide ne bloque donc pas un déploiement `claude`.
+L'accès au modèle est indépendant du harnais : `MODEL_GATEWAY` nomme la passerelle (`anthropic`, `openrouter` ou `litellm`) et ses propres variables la décrivent (voir `.env.example`). Chaque harnais la traduit dans son format (`packages/dispatcher/src/harnesses/<nom>/access.ts`) ; aucune autre variable de l'hôte n'entre dans la sandbox, et une combinaison qu'un harnais ne sait pas servir (pi avec un jeton d'abonnement Claude) fait échouer le démarrage (voir `docs/adr/0004-model-access-is-explicit.md`). Chaque harnais est un adapter sous `packages/dispatcher/src/harnesses/<nom>/` qui prépare lui-même son run (config home, skills, capture de session, réglages propres) ; le runner n'en connaît que l'interface (voir `docs/adr/0003-harness-prepares-its-own-run.md`). Les réglages d'un harnais ne sont lus que si une règle tourne dessus : `AGENT_THINKING` invalide ne bloque donc pas un déploiement `claude`.
 
 Pour un LiteLLM derrière un IAP, `LITELLM_BEARER_HELPER` est exécuté sur l'hôte (qui a gcloud et les droits) avant chaque run ; son bearer occupe `Authorization` et la clé virtuelle part en `x-litellm-api-key`. Sans IAP, la clé virtuelle est le bearer. Côté Claude Code, un `managed-settings.json` système peut imposer un `apiKeyHelper` via un chemin relatif à `$HOME` : dans la sandbox ce script n'existe pas, mais le credential fourni par la passerelle suffit pour que Claude Code ne l'invoque plus.
 
@@ -68,13 +68,15 @@ npm run start:pi       # passe AGENT_HARNESS=pi via un .env.pi optionnel superpo
 
 ## Skills des agents
 
-Les skills montés dans la sandbox sont **vendus dans ce repo**, pas copiés depuis le poste : une copie canonique par skill sous `skills/pool/<name>/`, et un manifest par rôle d'agent (`skills/<role>.json`) qui liste exactement les skills que la sandbox expose. Le rôle `builder` est actif ; `griller` et `reviewer` sont prêts (manifests et pool) mais sans règle de dispatch encore.
+Les skills montés dans la sandbox sont **vendus dans ce repo**, pas copiés depuis le poste : une copie canonique par skill sous `packages/dispatcher/skills/pool/<name>/`, et un manifest par rôle d'agent (`packages/dispatcher/skills/<role>.json`) qui liste exactement les skills que la sandbox expose. Le rôle `builder` est actif ; `griller` et `reviewer` sont prêts (manifests et pool) mais sans règle de dispatch encore.
 
-Le harnais `pi` embarque en plus ses **extensions vendues** (`extensions/pool/`) — le provider LiteLLM et les sous-agents — posées dans `<configDir>/extensions/`, et, avec `MODEL_GATEWAY=litellm`, ses **seeds de config** (`models.json`/`settings.json`) rédigés sur l'hôte depuis `LITELLM_*` + le bearer IAP frais par run : pi lit son config dir, pas l'env, pour ce provider. Tout ce code vit dans `src/harnesses/pi/` (détails dans `docs/specs/harness-seam.md`).
+Le harnais `pi` embarque en plus ses **extensions vendues** (`packages/dispatcher/extensions/pool/`) — le provider LiteLLM et les sous-agents — posées dans `<configDir>/extensions/`, et, avec `MODEL_GATEWAY=litellm`, ses **seeds de config** (`models.json`/`settings.json`) rédigés sur l'hôte depuis `LITELLM_*` + le bearer IAP frais par run : pi lit son config dir, pas l'env, pour ce provider. Tout ce code vit dans `packages/dispatcher/src/harnesses/pi/` (détails dans `docs/specs/harness-seam.md`).
 
 Les skills proviennent de l'écosystème [ask-matt](https://github.com/mattpocock) de Matt Pocock, adaptés ici pour être **neutres tracker** (le claim, le push et l'ouverture de la PR restent à l'hôte — ADR 0001 —, l'agent rend la branche finale à publier) et **invocables par le modèle** (drapeau `disable-model-invocation` retiré : dans la sandbox, c'est le prompt délégué qui ordonne l'invocation). Attribution : ce contenu est dérivé des skills ask-matt.
 
 ## Développement
+
+Le dépôt est un workspace npm : le dispatcher (code, tests, prompts, skills et extensions) vit dans `packages/dispatcher/`. Les commandes se lancent depuis la racine, où restent `.env` et `.env.pi` ; `npm test` et `npm run typecheck` délèguent à chaque package.
 
 ```bash
 npm test         # vitest
