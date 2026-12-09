@@ -524,7 +524,7 @@ describe("Dispatcher records", () => {
     });
   });
 
-  it("closes a run whose publishing failed as failed, keeping the agent's work", async () => {
+  it("closes a run whose publishing failed as failed, keeping the agent's work and saying publishing failed", async () => {
     const publisher = new FakePublisher();
     publisher.failWith = new Error("rate limited");
     const { runner, reader, dispatcher } = setup([card("1")], config(), { publisher });
@@ -534,7 +534,12 @@ describe("Dispatcher records", () => {
     await dispatcher.idle();
 
     const run = (await reader.readRun("acme/menu/MEN-1/1"))?.run;
-    expect(run).toMatchObject({ outcome: "failed", branch: "agent/men-1", commits: ["0123456789abcdef"], summary: "Added the endpoint." });
+    expect(run).toMatchObject({
+      outcome: "failed",
+      branch: "agent/men-1",
+      commits: ["0123456789abcdef"],
+      summary: "Publishing failed: rate limited",
+    });
     expect(run?.pullRequestUrl).toBeUndefined();
   });
 

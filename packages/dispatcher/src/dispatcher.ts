@@ -353,8 +353,8 @@ export class Dispatcher {
           prUrl = (await this.publisher.publish(card, outcome))?.url ?? null;
         } catch (error) {
           // The agent's work exists on the branch; publishing failed. Never re-run it.
-          closing = { outcome: "failed", ...report };
           const failed = `Publishing failed: ${describe(error)}`;
+          closing = { outcome: "failed", ...report, summary: failed };
           await this.record(card, job, "publish", failed);
           await this.commentOnRun(card, job, failed, '"Publishing failed"');
           await this.moveRun(card, job, rule.failure);
