@@ -11,6 +11,5 @@
     "noEmit": true,
     "skipLibCheck": true,
     "types": ["node"]
-  },
-  "include": ["src", "test"]
+  }
 }

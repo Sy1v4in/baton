@@ -1,0 +1,26 @@
+{
+  "name": "@kanban-agents/dispatcher",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dispatch sandboxed coding agents when kanban cards change state",
+  "type": "module",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ai-hero/sandcastle": "0.14.0",
+    "zod": "^4.6.7"
+  },
+  "optionalDependencies": {
+    "e2b": "^2.64.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}
