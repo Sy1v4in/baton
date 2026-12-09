@@ -28,10 +28,12 @@ Le dispatcher commente la carte et la déplace
 
 | État | Qui | Effet |
 |---|---|---|
-| `Ready` + label + non-propriété | humain | le dispatcher la passe en `In progress` et lance le builder |
+| `Ready` + label + non-propriété | humain | le dispatcher la passe en `In progress`, ouvre un run, commente « Run started » et lance le builder |
 | `In progress` | agent | sortir la carte de cet état annule l'agent |
 | `In review` | dispatcher | l'agent a rendu `done` ; commentaire avec PR, branche, commits et résumé |
 | `Blocked` | dispatcher | l'agent a rendu `blocked`, a planté, ou la publication a échoué ; commentaire avec la raison |
+
+Chaque exécution d'un agent sur une carte est un **run**, identifié par `<owner>/<repo>/<clé-carte>/<n>` (`n` compte les runs déjà enregistrés de la carte, donc un re-dispatch ou une règle chaînée en ouvre un nouveau). Au claim, le commentaire « Run started » donne l'id du run, le driver (`model@harness`) et la sandbox ; sur Linear il remplace l'ancien commentaire de claim. Chaque run se termine par un résultat : `done`, `blocked`, `failed` (l'agent a planté ou la publication a échoué) ou `stopped` (la carte a bougé, ou arrêt propre du dispatcher).
 
 La condition « non-propriété » s'applique à GitHub : la carte n'a ni assignee ni valeur `Driver`. Les règles sont dans `packages/dispatcher/src/config.ts` (noms d'états calibrés sur les options réelles du board) ; on peut les chaîner : le `success` d'une règle peut être le `trigger` d'une autre (builder, puis reviewer). `validateConfig` refuse au démarrage les configurations ambiguës ou qui boucleraient.
 
@@ -66,6 +68,12 @@ npm run start:pi       # passe AGENT_HARNESS=pi via un .env.pi optionnel superpo
 
 `REPO_PATH` est un checkout local du dépôt dont les issues sont sur le board : chaque carte y reçoit son worktree et sa branche `agent/<clé-carte>`, dans `.sandcastle/`. Avec un board Linear, dont les issues ne nomment pas de dépôt, chaque carte porte le dépôt (`owner/repo`) lu dans le remote `origin` de `REPO_PATH` (URL SSH ou HTTPS) : le dispatcher refuse de démarrer si ce remote manque ou ne se lit pas ainsi. Une nouvelle branche part de `origin/<BASE_BRANCH>` (`main` par défaut), fetché au démarrage puis avant chaque poll qui lance un agent : une PR mergée est donc visible du prochain agent sans toucher au checkout de `REPO_PATH` (ADR 0005). Si le fetch échoue, aucun agent ne démarre et les cartes restent dans leur état déclencheur jusqu'au poll suivant. Une branche `agent/<clé-carte>` qui existe déjà garde son historique : pour relancer une carte sur le code à jour, supprimez-la d'abord. Le label d'activation doit exister sur le board, sinon le dispatcher ne voit aucune carte — le comportement sûr. Pour un dépôt en bare repo + worktrees, ajoutez `.sandcastle/` à `.bare/info/exclude`.
 
+### Dispatcher records
+
+Le dispatcher enregistre chaque run sur disque, sous `RECORDS_DIR` (défaut : `$XDG_DATA_HOME/kanban-agents`, sinon `~/.local/share/kanban-agents`) : hors de tout dépôt, pour qu'un `git clean` ou un nouveau clone n'efface pas l'historique. Chaque run a son répertoire `runs/<owner>/<repo>/<clé-carte>/<n>/` avec ses métadonnées et sa timeline (claim, commentaires, annulation, publication, résultat, déplacements). Le dashboard lira ces fichiers (ADR 0006) ; seul le package `packages/dispatcher-records/` (schémas, writer, reader) connaît leur format. Un échec d'écriture des records est journalisé et ne perd jamais le run.
+
+`DASHBOARD_URL` (optionnel, par ex. `http://localhost:4300`) active les liens : « Run started » et chaque commentaire suivant sur le run (résultat, arrêt, échec, échec de publication) se terminent par un lien vers `<DASHBOARD_URL>/runs/<id du run>`. Sans elle, aucun lien n'est posté, pour qu'une carte ne porte jamais de lien mort.
+
 ## Skills des agents
 
 Les skills montés dans la sandbox sont **vendus dans ce repo**, pas copiés depuis le poste : une copie canonique par skill sous `packages/dispatcher/skills/pool/<name>/`, et un manifest par rôle d'agent (`packages/dispatcher/skills/<role>.json`) qui liste exactement les skills que la sandbox expose. Le rôle `builder` est actif ; `griller` et `reviewer` sont prêts (manifests et pool) mais sans règle de dispatch encore.
@@ -76,7 +84,7 @@ Les skills proviennent de l'écosystème [ask-matt](https://github.com/mattpococ
 
 ## Développement
 
-Le dépôt est un workspace npm : le dispatcher (code, tests, prompts, skills et extensions) vit dans `packages/dispatcher/`. Les commandes se lancent depuis la racine, où restent `.env` et `.env.pi` ; `npm test` et `npm run typecheck` délèguent à chaque package.
+Le dépôt est un workspace npm : le dispatcher (code, tests, prompts, skills et extensions) vit dans `packages/dispatcher/`, le contrat des dispatcher records (schémas zod, writer, reader) dans `packages/dispatcher-records/`. Les commandes se lancent depuis la racine, où restent `.env` et `.env.pi` ; `npm test` et `npm run typecheck` délèguent à chaque package.
 
 ```bash
 npm test         # vitest
