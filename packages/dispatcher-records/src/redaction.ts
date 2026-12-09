@@ -1,11 +1,5 @@
 export const REDACTED = "[redacted]";
 
-/**
- * Shorter values are flags and switches (`1`, `true`, `off`), never credentials: replacing them would
- * garble every line they happen to appear in.
- */
-const MIN_SECRET_LENGTH = 8;
-
 /** Replaces exact secret values by `[redacted]`. */
 export class Redactor {
   /** Longest first, so a secret containing another one is replaced whole. */
@@ -15,8 +9,9 @@ export class Redactor {
     this.add(values);
   }
 
+  /** An empty value (a credential left unset) is no secret: replacing it would put `[redacted]` between every character. */
   add(values: Iterable<string>): void {
-    const kept = [...values].filter((value) => value.length >= MIN_SECRET_LENGTH);
+    const kept = [...values].filter((value) => value !== "");
     this.secrets = [...new Set([...this.secrets, ...kept])].sort((a, b) => b.length - a.length);
   }
 

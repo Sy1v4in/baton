@@ -74,6 +74,14 @@ describe("dispatcher records", () => {
     expect(idle).toEqual({ events: [], offset: next.offset });
   });
 
+  it("redacts a secret however short it is, and an empty value redacts nothing", async () => {
+    const run = await new RecordsWriter({ dir, secrets: ["k3y", ""] }).openRun(newRun());
+
+    await run.append({ source: "agent", kind: "text", text: "the key is k3y" });
+
+    expect((await new RecordsReader({ dir }).readRun(run.id))?.timeline.map((event) => event.text)).toEqual(["the key is [redacted]"]);
+  });
+
   it("closes a run once", async () => {
     const run = await new RecordsWriter({ dir }).openRun(newRun());
     await run.close({ outcome: "done", summary: "Done." });

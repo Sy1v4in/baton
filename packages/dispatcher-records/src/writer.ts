@@ -208,8 +208,8 @@ export class RunHandle {
   }
 
   /**
-   * Adds values to redact from this run's events from now on: the credential and the env the run injects
-   * into its sandbox, known only once the run is prepared.
+   * Adds values to redact from this run's events from now on: the credentials the run injects into its sandbox,
+   * known only once the run is prepared (the per-run IAP bearer).
    */
   addSecrets(values: Iterable<string>): void {
     this.redactor.add(values);

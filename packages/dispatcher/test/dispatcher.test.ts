@@ -767,11 +767,11 @@ describe("Dispatcher records", () => {
     ]);
   });
 
-  it("redacts the values a run injects into its sandbox from then on, without touching other runs", async () => {
+  it("redacts the credentials a run injects into its sandbox from then on, without touching other runs", async () => {
     const { runner, reader, dispatcher } = setup([card("1"), card("2")]);
     await dispatcher.tick();
 
-    runner.runFor("1").job.run?.addSecrets(["iap-bearer-for-run-1", "1"]);
+    runner.runFor("1").job.run?.addSecrets(["iap-bearer-for-run-1"]);
     await runner.runFor("1").job.run?.append({ source: "agent", kind: "raw", text: "Bearer iap-bearer-for-run-1, attempt 1" });
     await runner.runFor("2").job.run?.append({ source: "agent", kind: "raw", text: "iap-bearer-for-run-1" });
 
