@@ -78,7 +78,12 @@ export class SandcastleRunner implements AgentRunner {
     const skillsPath = this.options.skillsPath ?? defaultSkillsPath();
     const skills = { pool: join(skillsPath, "pool"), names: await loadManifest(skillsPath, rule.role) };
     // The transcript lands in the run's directory, out of the operator's own harness home.
-    const prepared = await harness.prepare({ rule, skills, ...(sink ? { transcriptDir: sink.transcriptDir } : {}) });
+    const prepared = await harness.prepare({
+      rule,
+      skills,
+      checkout: { path: this.options.repoPath, baseRef: this.options.base.ref },
+      ...(sink ? { transcriptDir: sink.transcriptDir } : {}),
+    });
     try {
       const sandbox = await this.options.sandboxes[target]({ mounts: prepared.mounts, env: prepared.env });
       const stream = sink ? new StreamForwarder(sink, card.key, this.log, (line) => harness.parseRawLine(line)) : undefined;

@@ -6,6 +6,7 @@ import { accessSecrets, type ModelAccess, resolveAccess } from "../../model-acce
 import type { Harness, HarnessModule } from "../harness.ts";
 import { copyPoolEntries, stageConfigHome, writeFiles } from "../staging.ts";
 import { assertPiReaches, piAccess } from "./access.ts";
+import { checkoutContextMounts } from "./context-files.ts";
 import { parsePiLine } from "./stream.ts";
 
 export const thinkingSchema = z.enum(["off", "minimal", "low", "medium", "high", "xhigh"], {
@@ -52,8 +53,9 @@ export function createPiHarness({
     name: "pi",
     // The cloud template ships Claude Code only.
     sandboxes: ["local"],
-    async prepare({ rule, skills, transcriptDir }) {
+    async prepare({ rule, skills, checkout, transcriptDir }) {
       const resolved = await resolveAccess(access);
+      const contextMounts = await checkoutContextMounts(checkout);
       const reach = piAccess(resolved, rule.model);
       const home = await stageConfigHome(async (root) => {
         await copyPoolEntries(skills.pool, skills.names, join(root, "skills"), "skill");
@@ -61,7 +63,7 @@ export function createPiHarness({
         await writeFiles(root, reach.files);
       });
       return {
-        mounts: [{ hostPath: home.root, sandboxPath: home.root }],
+        mounts: [{ hostPath: home.root, sandboxPath: home.root }, ...contextMounts],
         env: { [CONFIG_ENV]: home.root },
         secrets: accessSecrets(resolved),
         agent(sandboxEnv) {
