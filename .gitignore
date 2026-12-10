@@ -2,3 +2,4 @@ node_modules/
 .env
 .env.pi
 packages/dashboard/dist/
+.env.swp
