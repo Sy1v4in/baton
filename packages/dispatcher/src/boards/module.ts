@@ -1,3 +1,4 @@
+import type { BoardId, Repository } from "@baton/dispatcher-records";
 import type { Board, Card } from "../board.ts";
 
 /** The kanbans a dispatcher can watch (`BOARD`). */
@@ -7,13 +8,13 @@ export type BoardName = "linear" | "github";
 export type OpenedBoard = {
   board: Board;
   /** The repository the board's cards land in, as `owner/repo`, named in the dispatcher status. */
-  repository: string;
+  repository: Repository;
 };
 
 /** A board chosen and parsed from the environment, not yet reached: building it touches neither the network nor git. */
 export type ConfiguredBoard = {
   /** The board's id in the records: one dispatcher status per board, and every run names its board. */
-  id: string;
+  id: BoardId;
   /** How the startup log names the board. */
   description: string;
   /** The board's own defaults: the rule state names match its Status options, the label applies when `AGENT_LABEL` is unset. */

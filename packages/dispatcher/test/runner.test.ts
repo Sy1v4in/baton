@@ -2,9 +2,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentProvider, AgentStreamEvent, LoggingOption, run, SandboxProvider } from "@ai-hero/sandcastle";
-import { RecordsReader, RecordsWriter, type RunHandle } from "@baton/dispatcher-records";
+import { RecordsReader, RecordsWriter, type BoardId, type CardKey, type Repository, type RunHandle } from "@baton/dispatcher-records";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Card } from "../src/board.ts";
+import type { Card, CardId } from "../src/board.ts";
 import type { Harness, HarnessJob, SandboxExtras, ToolCall } from "../src/harnesses/harness.ts";
 import { promptFor, SandcastleRunner, type SandboxFactories } from "../src/runner.ts";
 import type { Rule } from "../src/rules.ts";
@@ -33,7 +33,7 @@ describe("promptFor", () => {
   });
 });
 
-const card: Card = { id: "1", key: "MEN-7", repository: "acme/menu", title: "Do it", description: "", state: "Ready", labels: [] };
+const card: Card = { id: "1" as CardId, key: "MEN-7" as CardKey, repository: "acme/menu" as Repository, title: "Do it", description: "", state: "Ready", labels: [] };
 const scratch: string[] = [];
 
 afterEach(async () => {
@@ -206,10 +206,10 @@ describe("SandcastleRunner and the run's records", () => {
     const dir = await mkdtemp(join(tmpdir(), "runner-records-"));
     scratch.push(dir);
     const run = await new RecordsWriter({ dir }).openRun({
-      repository: "acme/menu",
-      cardKey: "MEN-7",
+      repository: "acme/menu" as Repository,
+      cardKey: "MEN-7" as CardKey,
       cardTitle: "Do it",
-      boardId: "linear:MEN",
+      boardId: "linear:MEN" as BoardId,
       role: "builder",
       harness: "claude",
       model: "sonnet",

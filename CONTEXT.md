@@ -72,3 +72,9 @@ _Avoid_: session, log.
 **Dispatcher status**:
 What the dispatcher sees at its latest tick: liveness, free slots, the verdict on each card in a trigger state, the last poll failure. Replaced every tick, never accumulated.
 _Avoid_: activity, state (taken by State, the column).
+
+## Conventions
+
+**Id**:
+Every identifier is a branded type, never a raw `string`: `RunId`, `BoardId`, `Repository` and `CardKey` in `dispatcher-records` (zod's `.brand()`), `CardId` on the board side. A brand is only built where the id is constructed — `runIdOf`, the environment formats in the board adapters — and inputs stay `string` until validated (`readRun`, `runIdOfParams`, `RunFilter`).
+_Avoid_: typing an id as `string`.

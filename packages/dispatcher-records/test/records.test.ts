@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultRecordsDir, type NewRun, RecordsReader, RecordsWriter, type RunHandle } from "../src/index.ts";
+import type { BoardId, CardKey, Repository } from "../src/schemas.ts";
 import { corruptRunRecord, readRunFile } from "../src/testing.ts";
 
 let dir: string;
@@ -15,10 +16,10 @@ afterEach(async () => {
 
 function newRun(overrides: Partial<NewRun> = {}): NewRun {
   return {
-    repository: "acme/menu",
-    cardKey: "MEN-1",
+    repository: "acme/menu" as Repository,
+    cardKey: "MEN-1" as CardKey,
     cardTitle: "Add the endpoint",
-    boardId: "linear:MEN",
+    boardId: "linear:MEN" as BoardId,
     role: "builder",
     harness: "claude",
     model: "sonnet",
@@ -32,7 +33,7 @@ describe("dispatcher records", () => {
   it("lists runs newest first, by card when asked", async () => {
     const writer = new RecordsWriter({ dir });
     await writer.openRun(newRun());
-    await writer.openRun(newRun({ cardKey: "MEN-2" }));
+    await writer.openRun(newRun({ cardKey: "MEN-2" as CardKey }));
     await writer.openRun(newRun());
     const reader = new RecordsReader({ dir });
 
@@ -46,7 +47,7 @@ describe("dispatcher records", () => {
   it("skips a run whose records are unreadable when listing, and reports it", async () => {
     const writer = new RecordsWriter({ dir });
     const corrupt = await writer.openRun(newRun());
-    await writer.openRun(newRun({ cardKey: "MEN-2" }));
+    await writer.openRun(newRun({ cardKey: "MEN-2" as CardKey }));
     await corruptRunRecord(dir, corrupt.id);
     const unreadable: string[] = [];
     const reader = new RecordsReader({ dir, onUnreadableRun: (id) => unreadable.push(id) });
@@ -103,7 +104,8 @@ describe("dispatcher records", () => {
   it.each([{ cardKey: ".." }, { cardKey: "MEN/1" }, { repository: "acme" }, { repository: "../menu" }])(
     "refuses to open a run outside the records for %o",
     async (overrides) => {
-      await expect(new RecordsWriter({ dir }).openRun(newRun(overrides))).rejects.toThrow();
+      // Malformed input is the validation boundary being tested: typed past the brand on purpose.
+      await expect(new RecordsWriter({ dir }).openRun(newRun(overrides as Partial<NewRun>))).rejects.toThrow();
       expect(await new RecordsReader({ dir }).listRuns()).toEqual([]);
     },
   );
@@ -173,7 +175,7 @@ describe("a run's transcript", () => {
     await writeFile(run.sandcastleLog, `env ${secret}\n`);
 
     // The next dispatcher process: the run's own handle, and the secrets it added, are gone.
-    await new RecordsWriter({ dir, secrets: [secret] }).closeOpenRuns("linear:MEN");
+    await new RecordsWriter({ dir, secrets: [secret] }).closeOpenRuns("linear:MEN" as BoardId);
 
     expect(await new RecordsReader({ dir }).readTranscript(run.id)).toEqual({
       run: expect.objectContaining({ outcome: "interrupted", redactedWithRunSecrets: false }),

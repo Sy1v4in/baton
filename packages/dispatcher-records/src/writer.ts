@@ -7,10 +7,14 @@ import { isStale } from "./liveness.ts";
 import { RecordsReader } from "./reader.ts";
 import { Redactor } from "./redaction.ts";
 import {
+  type BoardId,
+  type CardKey,
   type DispatcherStatus,
   dispatcherStatusSchema,
-  type RunOutcome,
   isRunNumber,
+  type Repository,
+  type RunId,
+  type RunOutcome,
   type RunRecord,
   runIdOf,
   runRecordSchema,
@@ -104,7 +108,7 @@ export class RecordsWriter {
   }
 
   /** The board's status, or null when there is none or it cannot be parsed: an unreadable status guards nothing. */
-  private async readStatus(boardId: string): Promise<DispatcherStatus | null> {
+  private async readStatus(boardId: BoardId): Promise<DispatcherStatus | null> {
     const raw = await readOrNull(statusFile(this.dir, boardId));
     if (raw === null) return null;
     try {
@@ -119,7 +123,7 @@ export class RecordsWriter {
    * them closed. Called once at startup, after the board is taken: no agent outlives its dispatcher, so an open run
    * of the board can only have been left by a process that died. Runs of other boards are left to their dispatcher.
    */
-  async closeOpenRuns(boardId: string): Promise<RunRecord[]> {
+  async closeOpenRuns(boardId: BoardId): Promise<RunRecord[]> {
     const open = (await new RecordsReader({ dir: this.dir }).listRuns()).filter(
       (run) => run.boardId === boardId && run.outcome === undefined,
     );
@@ -139,7 +143,7 @@ export class RecordsWriter {
   }
 
   /** The id of the card's most recent run, or null when none is recorded: what a stale-claim comment links to. */
-  async latestRunId(repository: string, cardKey: string): Promise<string | null> {
+  async latestRunId(repository: Repository, cardKey: CardKey): Promise<RunId | null> {
     const [latest] = await new RecordsReader({ dir: this.dir }).listRuns({ repository, cardKey });
     return latest?.id ?? null;
   }
@@ -191,7 +195,7 @@ export class RunHandle {
     return handle;
   }
 
-  get id(): string {
+  get id(): RunId {
     return this.record.id;
   }
 

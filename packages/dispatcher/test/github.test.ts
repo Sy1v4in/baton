@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
+import type { CardId } from "../src/board.ts";
 import { GitHubBoard } from "../src/boards/github.ts";
 
 type Call = { query: string; variables: Record<string, unknown>; authorization: string | null };
+
+/** Test ids are plain strings; branded where a card id is expected. */
+function cardId(id: string): CardId {
+  return id as CardId;
+}
 
 /** Fakes the GitHub GraphQL endpoint: answers each operation by name and records what was sent. */
 function fakeGitHub(answers: Record<string, unknown[]>) {
@@ -211,7 +217,7 @@ describe("GitHubBoard", () => {
       triggerStates: ["Ready"],
       claimStates: ["In progress"],
       label: "ready-for-agent",
-      running: ["issue-7", "issue-8", "issue-9"],
+      running: ["issue-7", "issue-8", "issue-9"].map(cardId),
     });
 
     expect(cards.map((card) => card.key)).toEqual(["7"]);
@@ -250,7 +256,7 @@ describe("GitHubBoard", () => {
       UpdateItem: [ok],
     });
     await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
-    await board.moveCard("issue-7", "In progress");
+    await board.moveCard(cardId("issue-7"), "In progress");
 
     const move = calls.find((call) => call.query.includes("UpdateItem"));
     expect(move?.variables).toEqual({
@@ -269,7 +275,7 @@ describe("GitHubBoard", () => {
     });
     await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
 
-    await expect(board.moveCard("issue-7", "Shipped")).rejects.toThrow('no state "Shipped"');
+    await expect(board.moveCard(cardId("issue-7"), "Shipped")).rejects.toThrow('no state "Shipped"');
     expect(calls.some((call) => call.query.includes("UpdateItem"))).toBe(false);
   });
 
@@ -281,7 +287,7 @@ describe("GitHubBoard", () => {
     });
     await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
 
-    await board.comment("issue-7", "All tests pass.", "builder");
+    await board.comment(cardId("issue-7"), "All tests pass.", "builder");
 
     const comment = calls.find((call) => call.query.includes("CommentOnIssue"));
     expect(comment?.variables).toEqual({ issueId: "issue-7", body: "**[agent:builder]**\n\nAll tests pass." });
@@ -297,7 +303,7 @@ describe("GitHubBoard", () => {
     });
     await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
 
-    await board.claim("issue-7", "sonnet");
+    await board.claim(cardId("issue-7"), "sonnet");
 
     const assign = calls.find((call) => call.query.includes("AddAssignees"));
     expect(assign?.variables).toEqual({ issueId: "issue-7", userIds: ["U_owner"] });

@@ -1,4 +1,5 @@
-import type { Board, Card, CardListing, CardQuery, IgnoredCard, IgnoredReason } from "../board.ts";
+import type { BoardId, CardKey, Repository } from "@baton/dispatcher-records";
+import type { Board, Card, CardId, CardListing, CardQuery, IgnoredCard, IgnoredReason } from "../board.ts";
 import { positiveInt } from "../env.ts";
 import { graphqlRequest } from "../github/graphql.ts";
 import type { BoardModule } from "./module.ts";
@@ -132,7 +133,7 @@ export class GitHubBoard implements Board {
   private readonly driverField: string;
   private readonly fetch: typeof fetch;
   private projectInfoPromise?: Promise<ProjectInfo>;
-  private readonly itemIdByIssueId = new Map<string, string>();
+  private readonly itemIdByIssueId = new Map<CardId, string>();
 
   constructor(options: GitHubBoardOptions) {
     this.token = options.token;
@@ -152,7 +153,7 @@ export class GitHubBoard implements Board {
     const cards: Card[] = [];
     const ignored: IgnoredCard[] = [];
     const departed: Card[] = [];
-    const running = new Set(query.running);
+    const running = new Set(query.running ?? []);
     let cursor: string | null = null;
     do {
       const data = await this.request<ItemsPayload>(LIST_ITEMS, {
@@ -167,16 +168,16 @@ export class GitHubBoard implements Board {
         const state = item.status?.name ?? "";
         const trigger = query.triggerStates.includes(state);
         const watched = trigger || query.claimStates.includes(state);
-        if (!watched && !running.has(issue.id)) continue;
+        if (!watched && !running.has(issue.id as CardId)) continue;
         const card: Card = {
-          id: issue.id,
-          key: String(issue.number),
+          id: issue.id as CardId,
+          key: String(issue.number) as CardKey,
           title: issue.title,
           description: issue.body ?? "",
           state,
           labels: issue.labels.nodes.map((label) => label.name),
           url: issue.url,
-          repository: issue.repository.nameWithOwner,
+          repository: issue.repository.nameWithOwner as Repository,
         };
         const reason = missedCondition(card, query.label, wantedRepo);
         // In a claim state, only the dispatcher's own cards matter: an owned card there is its agent at work.
@@ -186,10 +187,10 @@ export class GitHubBoard implements Board {
           continue;
         }
         if (!watched || missed) {
-          if (running.has(issue.id)) departed.push(card);
+          if (running.has(issue.id as CardId)) departed.push(card);
           continue;
         }
-        this.itemIdByIssueId.set(issue.id, item.id);
+        this.itemIdByIssueId.set(issue.id as CardId, item.id);
         cards.push(card);
       }
       cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
@@ -197,7 +198,7 @@ export class GitHubBoard implements Board {
     return { cards, ignored, departed };
   }
 
-  async moveCard(cardId: string, state: string): Promise<void> {
+  async moveCard(cardId: CardId, state: string): Promise<void> {
     const info = await this.projectInfo();
     const optionId = info.optionIdByName.get(state);
     if (!optionId) throw new Error(`GitHub project ${this.projectNumber} has no state "${state}"`);
@@ -209,12 +210,12 @@ export class GitHubBoard implements Board {
     });
   }
 
-  async comment(cardId: string, markdown: string, author: string): Promise<void> {
+  async comment(cardId: CardId, markdown: string, author: string): Promise<void> {
     const body = `**[agent:${author}]**\n\n${markdown}`;
     await this.request<{ addComment: { subject: { id: string } } }>(COMMENT_ON_ISSUE, { issueId: cardId, body });
   }
 
-  async claim(cardId: string, driver: string): Promise<void> {
+  async claim(cardId: CardId, driver: string): Promise<void> {
     const info = await this.projectInfo();
     if (!info.driverFieldId) throw new Error(`GitHub project ${this.projectNumber} has no "${this.driverField}" field`);
     const [viewerData, itemId] = await Promise.all([
@@ -234,7 +235,7 @@ export class GitHubBoard implements Board {
   }
 
   /** Cards are issues: the dispatcher lists the project before acting, so the mapping is always warm. */
-  private async itemId(cardId: string): Promise<string> {
+  private async itemId(cardId: CardId): Promise<string> {
     const itemId = this.itemIdByIssueId.get(cardId);
     if (!itemId) throw new Error(`GitHub item for issue ${cardId} is not cached; list the project first`);
     return itemId;
@@ -295,13 +296,13 @@ export const github: BoardModule = {
     const projectNumber = positiveInt(env, "GITHUB_PROJECT_NUMBER");
     const driverField = env.GITHUB_DRIVER_FIELD ?? "Driver";
     return {
-      id: `github:${owner}/projects/${projectNumber}`,
+      id: `github:${owner}/projects/${projectNumber}` as BoardId,
       description: `GitHub project #${projectNumber} on ${owner}/${repo}`,
       defaults: { claim: "In progress", success: "In review", label: "ready-for-agent" },
       // The card is an issue of the repository the pull request is opened on.
       cardReference: (card) => `#${card.key}`,
       async open() {
-        return { board: new GitHubBoard({ token, owner, repo, projectNumber, driverField }), repository: `${owner}/${repo}` };
+        return { board: new GitHubBoard({ token, owner, repo, projectNumber, driverField }), repository: `${owner}/${repo}` as Repository };
       },
     };
   },

@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { RunHandle } from "@baton/dispatcher-records";
+import type { BoardId, RunHandle } from "@baton/dispatcher-records";
 import { corruptRunRecord } from "@baton/dispatcher-records/testing";
 import { describe, expect, it } from "vitest";
 import { dashboard, newRun } from "./helpers.ts";
@@ -52,7 +52,7 @@ describe("GET /api/runs/<run id>/transcript", () => {
     run.addSecrets(["iap-bearer-for-run-1"]);
     await captureSession(run, '{"env":"iap-bearer-for-run-1"}\n');
     // The dispatcher died with the run open; the next one closes it, without the secrets the run had added.
-    await server.writer.closeOpenRuns("linear:MEN");
+    await server.writer.closeOpenRuns("linear:MEN" as BoardId);
 
     const response = await server.get("/api/runs/acme/menu/MEN-1/1/transcript");
 

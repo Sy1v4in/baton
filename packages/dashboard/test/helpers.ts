@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type NewRun, type NewStatus, RecordsWriter } from "@baton/dispatcher-records";
+import { type NewRun, type NewStatus, type BoardId, type CardKey, type Repository, RecordsWriter } from "@baton/dispatcher-records";
 import { afterEach } from "vitest";
 import { type Dashboard, startDashboard } from "../server/server.ts";
 
@@ -75,8 +75,8 @@ export function dispatcherAt(server: TestDashboard, now: () => number, pid = 424
 
 export function newStatus(overrides: Partial<NewStatus> = {}): NewStatus {
   return {
-    boardId: "linear:MEN",
-    repositories: ["acme/menu"],
+    boardId: "linear:MEN" as BoardId,
+    repositories: ["acme/menu" as Repository],
     pollIntervalMs: 30_000,
     slots: { used: 0, max: 2 },
     baseFetch: "ok",
@@ -87,11 +87,11 @@ export function newStatus(overrides: Partial<NewStatus> = {}): NewStatus {
 
 export function newRun(overrides: Partial<NewRun> = {}): NewRun {
   return {
-    repository: "acme/menu",
-    cardKey: "MEN-1",
+    repository: "acme/menu" as Repository,
+    cardKey: "MEN-1" as CardKey,
     cardTitle: "Add the endpoint",
     cardUrl: "https://linear.app/acme/issue/MEN-1",
-    boardId: "linear:MEN",
+    boardId: "linear:MEN" as BoardId,
     role: "builder",
     harness: "claude",
     model: "sonnet",
