@@ -97,8 +97,10 @@ seeds?: "litellm";                       // which config seeds the harness needs
 ```
 
 - **Vendored pool, like skills.** `extensions/pool/<name>/` holds whole npm package roots
-  (`pi-provider-litellm` and `@tintinweb/pi-subagents`, node_modules included), so the seatbelt
-  sandbox — disposable per card — needs no runtime `pi install` and no npm registry access. The
+  (`pi-provider-litellm` and `@tintinweb/pi-subagents`). Their runtime dependencies are not
+  committed: the root `postinstall` installs them on the host with `npm ci --omit=dev` from each
+  package's committed lockfile (only `pi-subagents` has any), so the seatbelt sandbox — disposable
+  per card — needs no runtime `pi install` and no npm registry access. The
   docker reference (`~/Workspaces/pi-litellm-sandbox/spec.yaml`) installs the same packages at
   sandbox create time; vendoring is the disposable-sandbox equivalent.
 - **Config seeds materialise credentials for packages that read the config dir, not env.** (Since
