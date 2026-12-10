@@ -14,26 +14,32 @@ export function gitRunner(repoPath: string): GitRunner {
 }
 
 /** `git@host:owner/repo.git`, the scp-like SSH form git accepts without a scheme. */
-const SCP_LIKE_REMOTE = /^[^@/\s]+@[^:/\s]+:(?<path>[^\s]+)$/;
-/** `https://host/owner/repo.git`, `ssh://git@host/owner/repo.git` and other scheme URLs. */
-const URL_REMOTE = /^[a-z][a-z0-9+.-]*:\/\/[^/\s]+\/(?<path>[^\s]+)$/i;
+const SCP_LIKE_REMOTE = /^[^@/\s]+@(?<host>[^:/\s]+):(?<path>[^\s]+)$/;
+/** `https://host/owner/repo.git`, `ssh://git@host:22/owner/repo.git` and other scheme URLs. */
+const URL_REMOTE = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@\s]*@)?(?<host>[^/:@\s]+)(?::\d+)?\/(?<path>[^\s]+)$/i;
 const OWNER_REPO_PATH = /^\/?(?<owner>[^/]+)\/(?<repo>[^/]+?)(?:\.git)?\/?$/;
 /** The `user:token@` of a scheme URL: a remote may embed a credential, which an error message must never print. */
 const URL_USERINFO = /^(?<scheme>[a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/i;
 
+/** Where the checkout's origin remote lives: the host it is served from, and the repository on it. */
+export type OriginRemote = { host: string; owner: string; repo: string };
+
 /**
- * The `owner/repo` of the checkout's origin remote. A Linear card carries no repository of its own,
- * so its work lands in the repository REPO_PATH was cloned from.
+ * The checkout's origin remote. Agent branches are pushed there, so it decides where work is published; a Linear
+ * card carries no repository of its own, so its work lands in the repository REPO_PATH was cloned from.
  */
-export async function originRepository(runGit: GitRunner): Promise<string> {
+export async function originRemote(runGit: GitRunner): Promise<OriginRemote> {
   let url: string;
   try {
     url = (await runGit(["remote", "get-url", "origin"])).trim();
   } catch (error) {
     throw new Error(`could not read the origin remote of REPO_PATH: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const path = (SCP_LIKE_REMOTE.exec(url) ?? URL_REMOTE.exec(url))?.groups?.path ?? "";
-  const match = OWNER_REPO_PATH.exec(path);
-  if (!match?.groups) throw new Error(`the origin remote of REPO_PATH does not name an owner/repo repository: ${url.replace(URL_USERINFO, "$<scheme>")}`);
-  return `${match.groups.owner}/${match.groups.repo}`;
+  const remote = (SCP_LIKE_REMOTE.exec(url) ?? URL_REMOTE.exec(url))?.groups;
+  const path = OWNER_REPO_PATH.exec(remote?.path ?? "")?.groups;
+  const [host, owner, repo] = [remote?.host, path?.owner, path?.repo];
+  if (!host || !owner || !repo) {
+    throw new Error(`the origin remote of REPO_PATH does not name an owner/repo repository: ${url.replace(URL_USERINFO, "$<scheme>")}`);
+  }
+  return { host: host.toLowerCase(), owner, repo };
 }

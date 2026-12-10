@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Card } from "../src/board.ts";
-import { GitHubPublisher } from "../src/publisher.ts";
+import { BOARD_MODULES } from "../src/boards/index.ts";
+import { GitHubPublisher, openPublishing } from "../src/publisher.ts";
 
 type Call = { query: string; variables: Record<string, unknown> };
 
@@ -51,9 +52,13 @@ function stubGit(results: (string | Error)[]) {
   return { calls, runGit };
 }
 
+/** The reference a GitHub board gives its cards, which every test below publishes from unless it names another. */
+const issueReference = (card: Card) => `#${card.key}`;
+
 function publisher(overrides: {
   git?: { calls: string[][]; runGit: (args: string[]) => Promise<string> };
   attempts?: number;
+  cardReference?: (card: Card) => string;
 } = {}) {
   const git = overrides.git ?? stubGit(["ok"]);
   const { calls, fetch } = fakeGitHub({ RepoInfo: [repoId], CreatePullRequest: [pullRequest] });
@@ -63,6 +68,7 @@ function publisher(overrides: {
     owner: "Sy1v4in",
     repo: "psst",
     repoPath: "/repo",
+    cardReference: overrides.cardReference ?? issueReference,
     fetch,
     runGit: git.runGit,
     attempts: overrides.attempts,
@@ -108,5 +114,58 @@ describe("GitHubPublisher", () => {
 
     await expect(p.publish(card(), outcome)).rejects.toThrow("boom");
     expect(git.calls).toHaveLength(2);
+  });
+
+  it("names the card the way its board references it", async () => {
+    const linearCard = { ...card(), key: "MEN-7" };
+    const linearReference = BOARD_MODULES.linear.fromEnv({ LINEAR_API_KEY: "lin_api_test" }).cardReference;
+    const { p, calls } = publisher({ cardReference: linearReference });
+
+    await p.publish(linearCard, outcome);
+
+    const create = calls.find((call) => call.query.includes("CreatePullRequest"));
+    expect(create?.variables.body).toBe("Details\n\nPart of MEN-7");
+  });
+});
+
+/** A host checkout whose origin remote is `url`, read once when publishing is opened. */
+function originAt(url: string) {
+  return stubGit([`${url}\n`]);
+}
+
+describe("openPublishing", () => {
+  it("publishes pull requests on the GitHub repository the checkout's origin names", async () => {
+    const publishing = await openPublishing({
+      repoPath: "/repo",
+      githubToken: "ghp_test",
+      cardReference: issueReference,
+      runGit: originAt("git@github.com:acme/menu.git").runGit,
+    });
+
+    expect(publishing.publisher).toBeInstanceOf(GitHubPublisher);
+    expect(publishing.description).toBe("Publishing pull requests on acme/menu");
+  });
+
+  it("publishes nothing on a GitHub repository without GITHUB_TOKEN, and says so", async () => {
+    const publishing = await openPublishing({
+      repoPath: "/repo",
+      cardReference: issueReference,
+      runGit: originAt("https://github.com/acme/menu.git").runGit,
+    });
+
+    expect(publishing.publisher).toBeUndefined();
+    expect(publishing.description).toBe("Publishing off: GITHUB_TOKEN is unset for acme/menu on github.com");
+  });
+
+  it("publishes nothing on a host other than GitHub, and says so", async () => {
+    const publishing = await openPublishing({
+      repoPath: "/repo",
+      githubToken: "ghp_test",
+      cardReference: issueReference,
+      runGit: originAt("git@gitlab.com:acme/menu.git").runGit,
+    });
+
+    expect(publishing.publisher).toBeUndefined();
+    expect(publishing.description).toBe("Publishing off: acme/menu is on gitlab.com, only github.com is supported");
   });
 });

@@ -62,6 +62,11 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...required, DASHBOARD_URL: "localhost:4300" })).toThrow("DASHBOARD_URL must be an http(s) URL");
   });
 
+  it("hands publishing the GitHub token whatever the board, and none when it is unset", () => {
+    expect(loadConfig({ ...required, GITHUB_TOKEN: "ghp_test" }).githubToken).toBe("ghp_test");
+    expect(loadConfig(required).githubToken).toBeUndefined();
+  });
+
   it("names a Linear board after its team", () => {
     expect(loadConfig({ ...required, LINEAR_TEAM_KEY: "OPS" }).board.id).toBe("linear:OPS");
   });

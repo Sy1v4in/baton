@@ -41,6 +41,11 @@ export type AppConfig = {
   /** The dashboard's base URL (`DASHBOARD_URL`); comments link to runs only when it is set. */
   dashboardUrl?: string;
   /**
+   * The credential publishing uses when the checkout's origin is on GitHub (`GITHUB_TOKEN`), whatever the board;
+   * the GitHub board reads the same variable. Unset, finished work is not published.
+   */
+  githubToken?: string;
+  /**
    * The gateway credential, which the records redact from every run. A run adds what only it knows (the
    * per-run bearer, its sandbox env).
    */
@@ -83,6 +88,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     pollIntervalMs: parseChoice(pollIntervalSchema, env.POLL_INTERVAL_SECONDS ?? "30") * 1000,
     recordsDir: env.RECORDS_DIR || defaultRecordsDir(env),
     dashboardUrl: dashboardUrl(env.DASHBOARD_URL),
+    githubToken: env.GITHUB_TOKEN || undefined,
     secrets: accessSecrets(access),
     harnesses: harnessesFor(env, rules, access),
     dispatcher: {

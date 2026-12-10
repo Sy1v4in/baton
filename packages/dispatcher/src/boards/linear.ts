@@ -1,5 +1,5 @@
 import type { Board, Card, CardListing, CardQuery, IgnoredCard } from "../board.ts";
-import { gitRunner, originRepository } from "../git.ts";
+import { gitRunner, originRemote } from "../git.ts";
 import type { BoardModule } from "./module.ts";
 
 const LINEAR_GRAPHQL_URL = "https://api.linear.app/graphql";
@@ -168,7 +168,7 @@ function toCard(issue: IssueNode, repository: string): Card {
 
 /**
  * A Linear team: its issues name no repository, so their work lands in the one the host checkout was cloned from.
- * Nothing is published. State names follow the team's (MEN) casing.
+ * State names follow the team's (MEN) casing.
  */
 export const linear: BoardModule = {
   name: "linear",
@@ -180,8 +180,11 @@ export const linear: BoardModule = {
       id: `linear:${teamKey}`,
       description: `Linear team ${teamKey}`,
       defaults: { claim: "In Progress", success: "In Review", label: "agent" },
+      // Linear links a pull request to the issue whose identifier follows a magic word such as "Part of".
+      cardReference: (card) => card.key,
       async open(repoPath) {
-        const repository = await originRepository(gitRunner(repoPath));
+        const origin = await originRemote(gitRunner(repoPath));
+        const repository = `${origin.owner}/${origin.repo}`;
         return { board: new LinearBoard({ apiKey, teamKey, repository }), repository };
       },
     };

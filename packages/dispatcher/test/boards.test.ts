@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { GitHubBoard } from "../src/boards/github.ts";
 import { BOARD_MODULES } from "../src/boards/index.ts";
 import { LinearBoard } from "../src/boards/linear.ts";
-import { GitHubPublisher } from "../src/publisher.ts";
+import type { Card } from "../src/board.ts";
 
 const checkouts: string[] = [];
 
@@ -23,26 +23,38 @@ afterEach(() => {
   for (const path of checkouts.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
+function card(key: string): Card {
+  return { id: `card-${key}`, key, repository: "acme/menu", title: "", description: "", state: "Ready", labels: [] };
+}
+
+const githubEnv = { GITHUB_TOKEN: "ghp_test", GITHUB_OWNER: "Sy1v4in", GITHUB_REPO: "psst", GITHUB_PROJECT_NUMBER: "1" };
+
 describe("opening a Linear board", () => {
-  it("lands its cards in the checkout's origin repository and publishes nothing", async () => {
+  it("lands its cards in the checkout's origin repository", async () => {
     const repoPath = checkoutWithOrigin("git@github.com:acme/menu.git");
 
     const opened = await BOARD_MODULES.linear.fromEnv({ LINEAR_API_KEY: "lin_api_test" }).open(repoPath);
 
     expect(opened.board).toBeInstanceOf(LinearBoard);
     expect(opened.repository).toBe("acme/menu");
-    expect(opened.publisher).toBeUndefined();
   });
 });
 
 describe("opening a GitHub board", () => {
-  it("lands its cards in the board's own repository and publishes them as pull requests", async () => {
-    const env = { GITHUB_TOKEN: "ghp_test", GITHUB_OWNER: "Sy1v4in", GITHUB_REPO: "psst", GITHUB_PROJECT_NUMBER: "1" };
-
-    const opened = await BOARD_MODULES.github.fromEnv(env).open("/repo");
+  it("lands its cards in the board's own repository", async () => {
+    const opened = await BOARD_MODULES.github.fromEnv(githubEnv).open("/repo");
 
     expect(opened.board).toBeInstanceOf(GitHubBoard);
     expect(opened.repository).toBe("Sy1v4in/psst");
-    expect(opened.publisher).toBeInstanceOf(GitHubPublisher);
+  });
+});
+
+describe("referencing a card from a pull request", () => {
+  it("names a GitHub card by its issue number", () => {
+    expect(BOARD_MODULES.github.fromEnv(githubEnv).cardReference(card("12"))).toBe("#12");
+  });
+
+  it("names a Linear card by its identifier, which Linear links after a magic word", () => {
+    expect(BOARD_MODULES.linear.fromEnv({ LINEAR_API_KEY: "lin_api_test" }).cardReference(card("MEN-123"))).toBe("MEN-123");
   });
 });

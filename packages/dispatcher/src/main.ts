@@ -6,12 +6,18 @@ import { remoteBase } from "./base.ts";
 import { loadConfig } from "./config.ts";
 import { Dispatcher } from "./dispatcher.ts";
 import { networkFailure } from "./network.ts";
+import { openPublishing } from "./publisher.ts";
 import { validateConfig } from "./rules.ts";
 import { defaultSandboxes, SandcastleRunner } from "./runner.ts";
 
 const config = loadConfig(process.env);
 await assertWorktree(config.repoPath);
-const { board, repository, publisher } = await config.board.open(config.repoPath);
+const { board, repository } = await config.board.open(config.repoPath);
+const publishing = await openPublishing({
+  repoPath: config.repoPath,
+  githubToken: config.githubToken,
+  cardReference: config.board.cardReference,
+});
 const base = remoteBase(config.repoPath, config.baseBranch);
 
 const runner = new SandcastleRunner({
@@ -26,7 +32,7 @@ const dispatcher = new Dispatcher(board, runner, config.dispatcher, {
   repositories: [repository],
   pollIntervalMs: config.pollIntervalMs,
   dashboardUrl: config.dashboardUrl,
-  publisher,
+  publisher: publishing.publisher,
 });
 
 // Before anything reaches the board or the remote: a second dispatcher on this host stops here (ADR 0007).
@@ -43,6 +49,7 @@ const watched = config.dispatcher.rules.map((rule) => `"${rule.trigger}" -> ${ru
 console.info(
   `Watching ${config.board.description} (label "${config.dispatcher.label}") every ${config.pollIntervalMs / 1000}s: ${watched}`,
 );
+console.info(publishing.description);
 console.info(`Recording runs in ${config.recordsDir}`);
 
 /** The dispatcher checks out agent branches into the repo, so a warm-up must start from a real worktree. */
