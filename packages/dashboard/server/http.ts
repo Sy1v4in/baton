@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { RecordsReader } from "@kanban-agents/dispatcher-records";
+import type { RecordsReader } from "@baton/dispatcher-records";
 import type { ApiError } from "../shared/api.ts";
 
 /** What a route handler gets: the request, its response, its decoded path parameters and the records reader. */

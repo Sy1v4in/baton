@@ -2,7 +2,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentStreamEvent, Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
-import type { NewEvent } from "@kanban-agents/dispatcher-records";
+import type { NewEvent } from "@baton/dispatcher-records";
 import { z } from "zod";
 import type { BaseRef } from "./base.ts";
 import { type AgentJob, type AgentOutcome, type AgentRunner, branchFor, type Logger, type RunSink } from "./dispatcher.ts";

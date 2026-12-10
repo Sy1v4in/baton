@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentProvider, AgentStreamEvent, LoggingOption, run, SandboxProvider } from "@ai-hero/sandcastle";
-import { RecordsReader, RecordsWriter, type RunHandle } from "@kanban-agents/dispatcher-records";
+import { RecordsReader, RecordsWriter, type RunHandle } from "@baton/dispatcher-records";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Card } from "../src/board.ts";
 import type { Harness, HarnessJob, SandboxExtras, ToolCall } from "../src/harnesses/harness.ts";

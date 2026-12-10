@@ -1,4 +1,4 @@
-import { type DispatcherStatus, isStale, type RecordsReader, type RunRecord, runIdOf } from "@kanban-agents/dispatcher-records";
+import { type DispatcherStatus, isStale, type RecordsReader, type RunRecord, runIdOf } from "@baton/dispatcher-records";
 import type { RunDetail, RunList, RunTranscript } from "../../shared/runs.ts";
 import { type Route, type RouteContext, sendError, sendJson, unreadableRun } from "../http.ts";
 

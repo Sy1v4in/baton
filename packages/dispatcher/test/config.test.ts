@@ -44,7 +44,7 @@ describe("loadConfig", () => {
   it("keeps the records in the user's data directory and posts no run links by default", () => {
     const config = loadConfig({ ...required, XDG_DATA_HOME: "/data" });
 
-    expect(config.recordsDir).toBe("/data/kanban-agents");
+    expect(config.recordsDir).toBe("/data/baton");
     expect(config.dashboardUrl).toBeUndefined();
   });
 

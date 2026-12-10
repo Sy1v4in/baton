@@ -109,8 +109,8 @@ describe("dispatcher records", () => {
   );
 
   it("defaults to the user's data directory, outside any repository", () => {
-    expect(defaultRecordsDir({ HOME: "/home/me", XDG_DATA_HOME: "/data" })).toBe("/data/kanban-agents");
-    expect(defaultRecordsDir({ HOME: "/home/me" })).toMatch(/\.local\/share\/kanban-agents$/);
+    expect(defaultRecordsDir({ HOME: "/home/me", XDG_DATA_HOME: "/data" })).toBe("/data/baton");
+    expect(defaultRecordsDir({ HOME: "/home/me" })).toMatch(/\.local\/share\/baton$/);
   });
 });
 

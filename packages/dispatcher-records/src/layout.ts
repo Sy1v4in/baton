@@ -31,9 +31,9 @@ export function statusFile(root: string, boardId: string): string {
   return join(statusDir(root), `${encodeURIComponent(boardId)}.json`);
 }
 
-/** `$XDG_DATA_HOME/kanban-agents`, else `~/.local/share/kanban-agents`: outside any repository, so a `git clean` keeps it. */
+/** `$XDG_DATA_HOME/baton`, else `~/.local/share/baton`: outside any repository, so a `git clean` keeps it. */
 export function defaultRecordsDir(env: NodeJS.ProcessEnv = process.env): string {
-  return join(env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "kanban-agents");
+  return join(env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "baton");
 }
 
 export function runsDir(root: string): string {

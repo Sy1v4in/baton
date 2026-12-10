@@ -1,6 +1,6 @@
-import type { CardVerdict, DispatcherStatus } from "@kanban-agents/dispatcher-records/schemas";
+import type { CardVerdict, DispatcherStatus } from "@baton/dispatcher-records/schemas";
 
-export type { CardVerdict, DispatcherStatus } from "@kanban-agents/dispatcher-records/schemas";
+export type { CardVerdict, DispatcherStatus } from "@baton/dispatcher-records/schemas";
 
 /** `stale` once the dispatcher has not ticked for more than two poll intervals: it stopped or is stuck. */
 export type BoardLiveness = "alive" | "stale";

@@ -1,4 +1,4 @@
-import { runPath } from "@kanban-agents/dispatcher-records/schemas";
+import { runPath } from "@baton/dispatcher-records/schemas";
 
 /** Hrefs of the SPA's pages. Ids and keys keep their `/` as path separators; each segment is encoded. */
 

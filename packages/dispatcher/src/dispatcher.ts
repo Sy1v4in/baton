@@ -8,7 +8,7 @@ import {
   type RunClosing,
   type RunHandle,
   runPath,
-} from "@kanban-agents/dispatcher-records";
+} from "@baton/dispatcher-records";
 import type { Board, Card, CardListing, IgnoredCard } from "./board.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
 

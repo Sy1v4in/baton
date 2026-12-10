@@ -1,5 +1,5 @@
 {
-  "name": "@kanban-agents/dispatcher",
+  "name": "@baton/dispatcher",
   "version": "0.1.0",
   "private": true,
   "description": "Dispatch sandboxed coding agents when kanban cards change state",
@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@ai-hero/sandcastle": "0.14.0",
-    "@kanban-agents/dispatcher-records": "*",
+    "@baton/dispatcher-records": "*",
     "zod": "^4.6.7"
   },
   "optionalDependencies": {

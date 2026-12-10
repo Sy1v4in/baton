@@ -1,5 +1,5 @@
 {
-  "name": "@kanban-agents/dashboard",
+  "name": "@baton/dashboard",
   "version": "0.1.0",
   "private": true,
   "description": "The read-only activity dashboard: a JSON API over the dispatcher records and the SPA that renders it",
@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
-    "@kanban-agents/dispatcher-records": "*",
+    "@baton/dispatcher-records": "*",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "lucide-react": "^1.89.0",

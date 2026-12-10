@@ -2,7 +2,7 @@
 
 **What to build:** When the dispatcher claims a card, it opens a **run** in the dispatcher records, identified as `<owner>/<repo>/<card-key>/<n>` (`n` counts the card's recorded runs), and posts a "Run started" comment with the run id, the driver and the sandbox target. While the run lives, the dispatcher appends its own events to the run's **timeline** (claim, comment, cancellation, publishing success or failure, outcome, move), and it closes the run with its **run outcome**: `done`, `blocked`, `failed` (agent crash or publishing failure) or `stopped` (card moved, graceful shutdown), with branch, commits, pull request and summary. When `DASHBOARD_URL` is set, the "Run started" comment and every later comment about the run end with a link to `/runs/<run id>`. On Linear, the claim step stops posting its own comment: "Run started" replaces it.
 
-This introduces the `dispatcher-records` package: the record schemas, the writer the dispatcher uses and the reader the dashboard will use, over `RECORDS_DIR` (default: the user's data directory for kanban-agents). Spec: `docs/specs/activity-dashboard.md` ("Identity", "Dispatcher records layout", "Writer", "Reader", "Dispatcher"); record shapes there come from the prototype.
+This introduces the `dispatcher-records` package: the record schemas, the writer the dispatcher uses and the reader the dashboard will use, over `RECORDS_DIR` (default: the user's data directory for baton). Spec: `docs/specs/activity-dashboard.md` ("Identity", "Dispatcher records layout", "Writer", "Reader", "Dispatcher"); record shapes there come from the prototype.
 
 **Blocked by:** 02
 

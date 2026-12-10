@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { RunHandle } from "@kanban-agents/dispatcher-records";
-import { corruptRunRecord } from "@kanban-agents/dispatcher-records/testing";
+import type { RunHandle } from "@baton/dispatcher-records";
+import { corruptRunRecord } from "@baton/dispatcher-records/testing";
 import { describe, expect, it } from "vitest";
 import { dashboard, newRun } from "./helpers.ts";
 

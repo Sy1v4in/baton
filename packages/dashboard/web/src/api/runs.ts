@@ -1,4 +1,4 @@
-import { runPath } from "@kanban-agents/dispatcher-records/schemas";
+import { runPath } from "@baton/dispatcher-records/schemas";
 import type { RunDetail } from "../../../shared/runs.ts";
 import { type ApiState, useApi } from "./client.ts";
 

@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { RecordsWriter } from "@kanban-agents/dispatcher-records";
+import { RecordsWriter } from "@baton/dispatcher-records";
 import { remoteBase } from "./base.ts";
 import type { Board } from "./board.ts";
 import { GitHubBoard } from "./boards/github.ts";

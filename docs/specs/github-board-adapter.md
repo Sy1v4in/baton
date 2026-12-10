@@ -75,4 +75,4 @@ When a builder agent reports `done`, the dispatcher host pushes the agent's bran
 
 - Board ground truth was read live: the Status field options are `Backlog`, `Ready`, `In progress`, `In review`, `Blocked`, `Done`; a text-type `Driver` field already exists on the project. The GitHub default rules must use the board's real names (`In progress`, `In review`), not the MEN-case variants.
 - Domain vocabulary is captured in `CONTEXT.md` (dispatch predicate, label gate, stale claim, assignee, Driver, agent role); ADR 0001 covers host-side PR publishing, ADR 0002 the no-re-run rule.
-- The spec lives in the repository because `kanban-agents` has no issue tracker configured yet; migrate to an issue when the project gains a remote and a tracker.
+- The spec lives in the repository because `baton` has no issue tracker configured yet; migrate to an issue when the project gains a remote and a tracker.

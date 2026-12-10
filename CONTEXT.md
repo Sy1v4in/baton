@@ -1,4 +1,4 @@
-# kanban-agents
+# baton
 
 A dispatcher that hands kanban cards to sandboxed coding agents. The board is a pluggable adapter behind the `Board` interface; the agents never touch the board.
 

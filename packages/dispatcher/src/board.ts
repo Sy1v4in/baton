@@ -1,4 +1,4 @@
-import type { IgnoredReason as VerdictIgnoredReason } from "@kanban-agents/dispatcher-records";
+import type { IgnoredReason as VerdictIgnoredReason } from "@baton/dispatcher-records";
 
 export type Card = {
   id: string;
