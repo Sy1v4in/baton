@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boardId, loadConfig, originRepository } from "../src/config.ts";
-import type { GitRunner } from "../src/git.ts";
+import { loadConfig } from "../src/config.ts";
 
 /** Model access is mandatory; the board tests below do not care which gateway it is. */
 const access = { MODEL_GATEWAY: "anthropic", ANTHROPIC_API_KEY: "sk-ant-test" };
@@ -14,10 +13,14 @@ describe("loadConfig", () => {
   it("defaults to the MEN team, the agent label and a 30 second poll", () => {
     const config = loadConfig(required);
 
-    expect(config.board.kind).toBe("linear");
-    if (config.board.kind === "linear") expect(config.board.linear.teamKey).toBe("MEN");
+    expect(config.board.id).toBe("linear:MEN");
+    expect(config.board.description).toBe("Linear team MEN");
+    expect(config.dispatcher.rules[0]).toMatchObject({ claim: "In Progress", success: "In Review" });
     expect(config.dispatcher.label).toBe("agent");
-    expect(config.dispatcher.rules[0]?.promptByLabel).toBeUndefined();
+    expect(config.dispatcher.rules[0]?.promptByLabel).toMatchObject({
+      spec: expect.stringContaining("spec.md"),
+      task: expect.stringContaining("task.md"),
+    });
     expect(config.pollIntervalMs).toBe(30_000);
     expect(config.baseBranch).toBe("main");
   });
@@ -60,7 +63,7 @@ describe("loadConfig", () => {
   });
 
   it("names a Linear board after its team", () => {
-    expect(boardId(loadConfig({ ...required, LINEAR_TEAM_KEY: "OPS" }).board)).toBe("linear:OPS");
+    expect(loadConfig({ ...required, LINEAR_TEAM_KEY: "OPS" }).board.id).toBe("linear:OPS");
   });
 });
 
@@ -82,11 +85,8 @@ describe("loadConfig with a GitHub board", () => {
       ...access,
     });
 
-    expect(boardId(config.board)).toBe("github:Sy1v4in/projects/1");
-    expect(config.board).toEqual({
-      kind: "github",
-      github: { token: "ghp_test", owner: "Sy1v4in", repo: "psst", projectNumber: 1, driverField: "Driver" },
-    });
+    expect(config.board.id).toBe("github:Sy1v4in/projects/1");
+    expect(config.board.description).toBe("GitHub project #1 on Sy1v4in/psst");
     expect(config.dispatcher.label).toBe("ready-for-agent");
     expect(config.dispatcher.rules[0]).toMatchObject({
       trigger: "Ready",
@@ -116,7 +116,7 @@ describe("loadConfig with a GitHub board", () => {
   });
 
   it("rejects an unknown board choice", () => {
-    expect(() => loadConfig({ ...required, BOARD: "trello" })).toThrow('BOARD must be "linear" or "github", got "trello"');
+    expect(() => loadConfig({ ...required, BOARD: "trello" })).toThrow('BOARD must be one of "linear", "github", got "trello"');
   });
 
   it("rejects a non-positive project number", () => {
@@ -174,56 +174,5 @@ describe("loadConfig with model access", () => {
 
     expect(() => loadConfig({ ...env, AGENT_HARNESS: "pi" })).toThrow("pi cannot use CLAUDE_CODE_OAUTH_TOKEN");
     expect(() => loadConfig(env)).not.toThrow();
-  });
-});
-
-/** A host checkout whose `git remote get-url origin` prints the given URL. */
-function checkoutWithOrigin(url: string): GitRunner {
-  return async (args) => {
-    if (args.join(" ") !== "remote get-url origin") throw new Error(`unexpected git ${args.join(" ")}`);
-    return `${url}\n`;
-  };
-}
-
-describe("originRepository", () => {
-  it("reads owner/repo from an SSH origin remote", async () => {
-    await expect(originRepository(checkoutWithOrigin("git@github.com:acme/menu.git"))).resolves.toBe("acme/menu");
-  });
-
-  it.each([
-    "https://github.com/acme/menu.git",
-    "https://github.com/acme/menu",
-    "https://x-access-token:secret@github.com/acme/menu.git",
-    "ssh://git@github.com/acme/menu.git",
-  ])("reads owner/repo from the URL remote %s", async (url) => {
-    await expect(originRepository(checkoutWithOrigin(url))).resolves.toBe("acme/menu");
-  });
-
-  it("names the missing origin remote", async () => {
-    const noOrigin: GitRunner = async () => {
-      throw new Error("error: No such remote 'origin'");
-    };
-
-    await expect(originRepository(noOrigin)).rejects.toThrow(
-      "could not read the origin remote of REPO_PATH: error: No such remote 'origin'",
-    );
-  });
-
-  it.each(["/srv/git/menu.git", "https://github.com/menu.git", "https://gitlab.com/acme/group/menu.git"])(
-    "refuses the origin remote %s, which names no owner/repo",
-    async (url) => {
-      await expect(originRepository(checkoutWithOrigin(url))).rejects.toThrow(
-        `the origin remote of REPO_PATH does not name an owner/repo repository: ${url}`,
-      );
-    },
-  );
-
-  it("never prints the credentials of a refused origin remote", async () => {
-    const refused = originRepository(checkoutWithOrigin("https://x-access-token:ghp_secret@gitlab.com/acme/group/menu.git"));
-
-    await expect(refused).rejects.toThrow(
-      "the origin remote of REPO_PATH does not name an owner/repo repository: https://gitlab.com/acme/group/menu.git",
-    );
-    await expect(refused).rejects.not.toThrow("ghp_secret");
   });
 });
