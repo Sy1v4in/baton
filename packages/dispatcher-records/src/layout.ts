@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { cardKeySchema, parseRunId, repositorySchema } from "./schemas.ts";
+import { cardKeySchema, parseRunId, repositorySchema, type BoardId, type CardKey, type Repository } from "./schemas.ts";
 
 /**
  * Where the records live under the records directory. Only the writer, the reader and the test-only entry
@@ -27,7 +27,7 @@ export function statusDir(root: string): string {
 }
 
 /** A board id holds `:` and `/` (`github:acme/projects/3`): encoded, it is a single file name that cannot escape. */
-export function statusFile(root: string, boardId: string): string {
+export function statusFile(root: string, boardId: BoardId): string {
   return join(statusDir(root), `${encodeURIComponent(boardId)}.json`);
 }
 
@@ -41,7 +41,7 @@ export function runsDir(root: string): string {
 }
 
 /** The directory holding every run of one card. Refuses a repository or key that would escape the records. */
-export function cardDir(root: string, repository: string, cardKey: string): string {
+export function cardDir(root: string, repository: Repository, cardKey: CardKey): string {
   const [owner, repo] = repositorySchema.parse(repository).split("/") as [string, string];
   return join(runsDir(root), owner, repo, cardKeySchema.parse(cardKey));
 }
@@ -52,6 +52,6 @@ export function runDirOf(root: string, id: string): string | null {
   return run === null ? null : runDir(root, run);
 }
 
-export function runDir(root: string, run: { repository: string; cardKey: string; n: number }): string {
+export function runDir(root: string, run: { repository: Repository; cardKey: CardKey; n: number }): string {
   return join(cardDir(root, run.repository, run.cardKey), String(run.n));
 }

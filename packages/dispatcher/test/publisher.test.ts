@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Card } from "../src/board.ts";
+import type { CardKey, Repository } from "@baton/dispatcher-records";
+import type { Card, CardId } from "../src/board.ts";
 import { BOARD_MODULES } from "../src/boards/index.ts";
 import { GitHubPublisher, openPublishing } from "../src/publisher.ts";
 
@@ -7,14 +8,14 @@ type Call = { query: string; variables: Record<string, unknown> };
 
 function card(number = 7): Card {
   return {
-    id: `issue-${number}`,
-    key: String(number),
+    id: `issue-${number}` as CardId,
+    key: String(number) as CardKey,
     title: "Build the thing",
     description: "Details",
     state: "Ready",
     labels: ["ready-for-agent"],
     url: `https://github.com/Sy1v4in/psst/issues/${number}`,
-    repository: "Sy1v4in/psst",
+    repository: "Sy1v4in/psst" as Repository,
   };
 }
 
@@ -117,7 +118,7 @@ describe("GitHubPublisher", () => {
   });
 
   it("names the card the way its board references it", async () => {
-    const linearCard = { ...card(), key: "MEN-7" };
+    const linearCard = { ...card(), key: "MEN-7" as CardKey };
     const linearReference = BOARD_MODULES.linear.fromEnv({ LINEAR_API_KEY: "lin_api_test" }).cardReference;
     const { p, calls } = publisher({ cardReference: linearReference });
 

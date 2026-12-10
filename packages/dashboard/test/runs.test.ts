@@ -1,4 +1,5 @@
 import { corruptRunRecord } from "@baton/dispatcher-records/testing";
+import type { BoardId, CardKey } from "@baton/dispatcher-records";
 import { describe, expect, it } from "vitest";
 import { dashboard, dispatcherAt, newRun, newStatus } from "./helpers.ts";
 
@@ -54,10 +55,10 @@ describe("GET /api/runs/<run id>", () => {
 
     async function presumedInterrupted({ open, boardAgeMs }: { open: boolean; boardAgeMs: number | null }): Promise<unknown> {
       const server = await dashboard({ now: () => TICK + (boardAgeMs ?? 0) });
-      const run = await server.writer.openRun(newRun({ boardId: "linear:MEN" }));
+      const run = await server.writer.openRun(newRun({ boardId: "linear:MEN" as BoardId }));
       if (!open) await run.close({ outcome: "done" });
       if (boardAgeMs !== null) {
-        await dispatcherAt(server, () => TICK).writeStatus(newStatus({ boardId: "linear:MEN", pollIntervalMs: POLL_INTERVAL_MS }));
+        await dispatcherAt(server, () => TICK).writeStatus(newStatus({ boardId: "linear:MEN" as BoardId, pollIntervalMs: POLL_INTERVAL_MS }));
       }
       return (await (await server.get("/api/runs/acme/menu/MEN-1/1")).json()).presumedInterrupted;
     }
@@ -80,11 +81,11 @@ describe("GET /api/runs/<run id>", () => {
 
     it("shows the run as interrupted once the restarted dispatcher has swept it", async () => {
       const server = await dashboard({ now: () => TICK + 2 * POLL_INTERVAL_MS + 1 });
-      await server.writer.openRun(newRun({ boardId: "linear:MEN" }));
-      await dispatcherAt(server, () => TICK).writeStatus(newStatus({ boardId: "linear:MEN", pollIntervalMs: POLL_INTERVAL_MS }));
+      await server.writer.openRun(newRun({ boardId: "linear:MEN" as BoardId }));
+      await dispatcherAt(server, () => TICK).writeStatus(newStatus({ boardId: "linear:MEN" as BoardId, pollIntervalMs: POLL_INTERVAL_MS }));
       expect((await (await server.get("/api/runs/acme/menu/MEN-1/1")).json()).presumedInterrupted).toBe(true);
 
-      await server.writer.closeOpenRuns("linear:MEN");
+      await server.writer.closeOpenRuns("linear:MEN" as BoardId);
 
       const body = await (await server.get("/api/runs/acme/menu/MEN-1/1")).json();
       expect(body.run.outcome).toBe("interrupted");
@@ -119,7 +120,7 @@ describe("GET /api/runs/<run id>", () => {
   it("answers 500 naming the run whose records are corrupt, and keeps serving the others", async () => {
     const server = await dashboard();
     const corrupt = await server.writer.openRun(newRun());
-    await server.writer.openRun(newRun({ cardKey: "MEN-2" }));
+    await server.writer.openRun(newRun({ cardKey: "MEN-2" as CardKey }));
     await corruptRunRecord(server.recordsDir, corrupt.id);
 
     const response = await server.get("/api/runs/acme/menu/MEN-1/1");

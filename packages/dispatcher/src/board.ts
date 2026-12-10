@@ -1,11 +1,14 @@
-import type { IgnoredReason as VerdictIgnoredReason } from "@baton/dispatcher-records";
+import type { CardKey, IgnoredReason as VerdictIgnoredReason, Repository } from "@baton/dispatcher-records";
+
+/** A card as its board's adapter identifies it: an opaque id (a GitHub issue id, a Linear issue id), never read here. */
+export type CardId = string & { readonly __brand: "CardId" };
 
 export type Card = {
-  id: string;
+  id: CardId;
   /** Human-readable key shown on the board, e.g. "MEN-123" or "12". Used to name branches. */
-  key: string;
+  key: CardKey;
   /** The repository the card's work lands in, as `owner/repo`; the key is unique only within it. */
-  repository: string;
+  repository: Repository;
   title: string;
   description: string;
   state: string;
@@ -21,7 +24,7 @@ export type CardQuery = {
   /** The label gate. When set, a card without it is never dispatched. */
   label?: string;
   /** The ids of the cards the dispatcher's agents work on: the listing says where each one went once it no longer qualifies. */
-  running?: string[];
+  running?: CardId[];
 };
 
 /**
@@ -57,13 +60,13 @@ export interface Board {
   states(): Promise<string[]>;
   /** Never drops a trigger-state card silently: one that fails the dispatch predicate comes back as ignored. */
   listCards(query: CardQuery): Promise<CardListing>;
-  moveCard(cardId: string, state: string): Promise<void>;
+  moveCard(cardId: CardId, state: string): Promise<void>;
   /** `author` is the agent role; adapters without agent identities render it in the body. */
-  comment(cardId: string, markdown: string, author: string): Promise<void>;
+  comment(cardId: CardId, markdown: string, author: string): Promise<void>;
   /**
    * Board-specific step run when the dispatcher claims a card, right after moving it to the claim
    * state. On GitHub this assigns the token owner and writes the Driver field with the agent's model.
    * Boards without ownership markers omit it and the dispatcher skips it.
    */
-  claim?(cardId: string, driver: string): Promise<void>;
+  claim?(cardId: CardId, driver: string): Promise<void>;
 }

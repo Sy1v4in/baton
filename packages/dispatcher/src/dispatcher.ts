@@ -1,15 +1,18 @@
 import {
+  type BoardId,
   type CardVerdict,
   type DispatcherStatus,
   type IgnoredReason,
   type NewEvent,
   type NewStatus,
   type RecordsWriter,
+  type Repository,
   type RunClosing,
   type RunHandle,
+  type RunId,
   runPath,
 } from "@baton/dispatcher-records";
-import type { Board, Card, CardListing, IgnoredCard } from "./board.ts";
+import type { Board, Card, CardId, CardListing, IgnoredCard } from "./board.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
 
 /** The ignored reason only the dispatcher can judge: the board knows nothing of harnesses. */
@@ -56,9 +59,9 @@ export type DispatcherOptions = {
   /** Where every run is recorded, from its claim to its outcome. */
   records: RecordsWriter;
   /** The board's id in the records, e.g. `linear:MEN` or `github:acme/projects/3`. */
-  boardId: string;
+  boardId: BoardId;
   /** The repositories the board's cards land in (`owner/repo`), named in the dispatcher status. */
-  repositories: string[];
+  repositories: Repository[];
   /** How long the dispatcher waits between ticks; the dashboard judges its liveness from it. */
   pollIntervalMs: number;
   /** The dashboard's base URL (`DASHBOARD_URL`). When set, every comment about a run ends with a link to its page. */
@@ -86,7 +89,7 @@ type RunningJob = {
  * transitions, so a restart or a missed poll heals on the next tick.
  */
 export class Dispatcher {
-  private readonly running = new Map<string, RunningJob>();
+  private readonly running = new Map<CardId, RunningJob>();
   /** The latest base fetch; the one at startup succeeded, or the dispatcher would not be running. */
   private baseFetch: DispatcherStatus["baseFetch"] = "ok";
   /** The latest of the polls failing in a row; cleared by the next successful poll. */
@@ -100,8 +103,8 @@ export class Dispatcher {
   private readonly publisher: Publisher | undefined;
   private readonly config: DispatcherConfig;
   private readonly records: RecordsWriter;
-  private readonly boardId: string;
-  private readonly repositories: string[];
+  private readonly boardId: BoardId;
+  private readonly repositories: Repository[];
   private readonly pollIntervalMs: number;
   private readonly dashboardUrl: string | undefined;
   private readonly log: Logger;
@@ -298,7 +301,7 @@ export class Dispatcher {
   /** The link to the card's latest run, or nothing without a dashboard URL or a recorded run. */
   private async latestRunLink(card: Card): Promise<string> {
     if (!this.dashboardUrl) return "";
-    let runId: string | null;
+    let runId: RunId | null;
     try {
       runId = await this.records.latestRunId(card.repository, card.key);
     } catch (error) {
@@ -310,7 +313,7 @@ export class Dispatcher {
   }
 
   /** What every comment about a run ends with: a link to its page, or nothing without a dashboard URL or a run. */
-  private runLink(runId: string | null | undefined): string {
+  private runLink(runId: RunId | null | undefined): string {
     if (!this.dashboardUrl || !runId) return "";
     return `\n\n[Open the run](${this.dashboardUrl.replace(/\/+$/, "")}${runPath(runId)})`;
   }
@@ -477,7 +480,7 @@ export function formatOutcome(outcome: AgentOutcome, prUrl: string | null = null
 }
 
 /** Without a recorded run (the records failed), the announcement still names the driver and the target. */
-function formatRunStarted(runId: string | undefined, driver: string, target: SandboxTarget): string {
+function formatRunStarted(runId: RunId | undefined, driver: string, target: SandboxTarget): string {
   const lines = [runId ? `**Run started:** \`${runId}\`` : "**Run started**", `**Driver:** \`${driver}\``, `**Sandbox:** ${target}`];
   return lines.join("\n");
 }

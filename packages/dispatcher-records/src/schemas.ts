@@ -11,9 +11,20 @@ export const repositorySchema = z
   .string()
   .refine((value) => value.split("/").length === 2 && value.split("/").every((part) => segment.safeParse(part).success), {
     message: "must be owner/repo",
-  });
+  })
+  .brand("Repository");
+export type Repository = z.infer<typeof repositorySchema>;
 
-export const cardKeySchema = segment;
+export const cardKeySchema = segment.brand("CardKey");
+export type CardKey = z.infer<typeof cardKeySchema>;
+
+/** `github:<owner>/projects/<number>` or `linear:<teamKey>`. */
+export const boardIdSchema = z.string().min(1).brand("BoardId");
+export type BoardId = z.infer<typeof boardIdSchema>;
+
+/** `<owner>/<repo>/<card-key>/<n>`. */
+export const runIdSchema = z.string().brand("RunId");
+export type RunId = z.infer<typeof runIdSchema>;
 
 /** A run's number as a path segment: one more than the runs already recorded for its card, so never 0 nor padded. */
 const RUN_NUMBER = /^[1-9]\d*$/;
@@ -23,18 +34,20 @@ export function isRunNumber(segment: string): boolean {
 }
 
 /** The run id `<owner>/<repo>/<card-key>/<n>`: the one place it is built. */
-export function runIdOf(repository: string, cardKey: string, n: number | string): string {
-  return `${repository}/${cardKey}/${n}`;
+export function runIdOf(repository: string, cardKey: string, n: number | string): RunId {
+  return `${repository}/${cardKey}/${n}` as RunId;
 }
 
 /** The parts of a well-formed run id, or null: the one place it is read, so no malformed id ever reaches a path. */
-export function parseRunId(id: string): { repository: string; cardKey: string; n: number } | null {
+export function parseRunId(id: string): { repository: Repository; cardKey: CardKey; n: number } | null {
   const parts = id.split("/");
   if (parts.length !== 4) return null;
   const [owner, repo, cardKey, n] = parts as [string, string, string, string];
   const repository = `${owner}/${repo}`;
-  if (!isRunNumber(n) || !repositorySchema.safeParse(repository).success || !cardKeySchema.safeParse(cardKey).success) return null;
-  return { repository, cardKey, n: Number(n) };
+  const repositoryParsed = repositorySchema.safeParse(repository);
+  const cardKeyParsed = cardKeySchema.safeParse(cardKey);
+  if (!isRunNumber(n) || !repositoryParsed.success || !cardKeyParsed.success) return null;
+  return { repository: repositoryParsed.data, cardKey: cardKeyParsed.data, n: Number(n) };
 }
 
 export { runPath } from "./run-path.ts";
@@ -47,12 +60,12 @@ const sandboxTargetSchema = z.enum(["local", "cloud"]);
 /** A run's metadata, rewritten when the run opens and when it closes. */
 export const runRecordSchema = z.object({
   /** `<owner>/<repo>/<card-key>/<n>`. */
-  id: z.string(),
+  id: runIdSchema,
   repository: repositorySchema,
   cardKey: cardKeySchema,
   cardTitle: z.string(),
   cardUrl: z.string().optional(),
-  boardId: z.string(),
+  boardId: boardIdSchema,
   /** One more than the number of runs already recorded for the card. */
   n: z.number().int().positive(),
   role: z.string(),
@@ -109,14 +122,14 @@ const cardVerdictSchema = z.object({
   /** Why a card waits or is ignored. */
   reason: z.union([waitingReasonSchema, ignoredReasonSchema]).optional(),
   /** The run of a running card, when its records could be opened. */
-  runId: z.string().optional(),
+  runId: runIdSchema.optional(),
 });
 export type CardVerdict = z.infer<typeof cardVerdictSchema>;
 
 /** What the dispatcher saw at its latest tick on one board. Rewritten every tick, never accumulated. */
 export const dispatcherStatusSchema = z.object({
   /** `github:<owner>/projects/<number>` or `linear:<teamKey>`. */
-  boardId: z.string().min(1),
+  boardId: boardIdSchema,
   repositories: z.array(repositorySchema),
   /** The machine and the process of the dispatcher that wrote it. */
   host: z.string(),

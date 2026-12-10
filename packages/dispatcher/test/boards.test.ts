@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { GitHubBoard } from "../src/boards/github.ts";
 import { BOARD_MODULES } from "../src/boards/index.ts";
 import { LinearBoard } from "../src/boards/linear.ts";
-import type { Card } from "../src/board.ts";
+import type { CardKey, Repository } from "@baton/dispatcher-records";
+import type { Card, CardId } from "../src/board.ts";
 
 const checkouts: string[] = [];
 
@@ -24,7 +25,12 @@ afterEach(() => {
 });
 
 function card(key: string): Card {
-  return { id: `card-${key}`, key, repository: "acme/menu", title: "", description: "", state: "Ready", labels: [] };
+  return { id: `card-${key}` as CardId, key: key as CardKey, repository: "acme/menu" as Repository, title: "", description: "", state: "Ready", labels: [] };
+}
+
+/** Test ids are plain strings; branded where a card id is expected. */
+function cardId(id: string): CardId {
+  return id as CardId;
 }
 
 const githubEnv = { GITHUB_TOKEN: "ghp_test", GITHUB_OWNER: "Sy1v4in", GITHUB_REPO: "psst", GITHUB_PROJECT_NUMBER: "1" };

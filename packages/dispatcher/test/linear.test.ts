@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { Board } from "../src/board.ts";
+import type { Repository } from "@baton/dispatcher-records";
+import type { Board, CardId } from "../src/board.ts";
 import { LinearBoard } from "../src/boards/linear.ts";
 
 type Call = { query: string; variables: Record<string, unknown>; authorization: string | null };
+
+/** Test ids are plain strings; branded where a card id is expected. */
+function cardId(id: string): CardId {
+  return id as CardId;
+}
 
 /** Fakes the Linear GraphQL endpoint: answers each operation by name and records what was sent. */
 function fakeLinear(answers: Record<string, unknown[]>) {
@@ -15,7 +21,7 @@ function fakeLinear(answers: Record<string, unknown[]>) {
     if (answer === undefined) throw new Error(`Unexpected operation ${operation}`);
     return new Response(JSON.stringify(answer), { status: 200 });
   };
-  return { calls, board: new LinearBoard({ apiKey: "lin_api_test", teamKey: "MEN", repository: "acme/menu", fetch }) };
+  return { calls, board: new LinearBoard({ apiKey: "lin_api_test", teamKey: "MEN", repository: "acme/menu" as Repository, fetch }) };
 }
 
 const states = { data: { workflowStates: { nodes: [{ id: "s-ready", name: "Ready" }, { id: "s-progress", name: "In Progress" }] } } };
@@ -103,7 +109,7 @@ describe("LinearBoard", () => {
       triggerStates: ["Ready"],
       claimStates: ["In Progress"],
       label: "agent",
-      running: ["id-MEN-1", "id-MEN-2", "id-MEN-3"],
+      running: ["id-MEN-1", "id-MEN-2", "id-MEN-3"].map(cardId),
     });
 
     expect(cards.map((card) => card.key)).toEqual(["MEN-1"]);
@@ -120,7 +126,7 @@ describe("LinearBoard", () => {
       ListIssues: [issuesPage([{ identifier: "MEN-1", state: "In Progress" }], false), issuesPage([], false)],
     });
 
-    const { departed } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"], label: "agent", running: ["id-MEN-1"] });
+    const { departed } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"], label: "agent", running: ["id-MEN-1"].map(cardId) });
 
     expect(departed).toEqual([]);
     expect(calls).toHaveLength(2);
@@ -143,8 +149,8 @@ describe("LinearBoard", () => {
     const ok = { data: { issueUpdate: { success: true } } };
     const { board, calls } = fakeLinear({ WorkflowStates: [states], MoveIssue: [ok, ok] });
 
-    await board.moveCard("id-MEN-1", "In Progress");
-    await board.moveCard("id-MEN-1", "Ready");
+    await board.moveCard(cardId("id-MEN-1"), "In Progress");
+    await board.moveCard(cardId("id-MEN-1"), "Ready");
 
     const moves = calls.filter((call) => call.query.includes("MoveIssue"));
     expect(moves.map((call) => call.variables)).toEqual([
@@ -157,14 +163,14 @@ describe("LinearBoard", () => {
   it("refuses to move a card to a state the team does not have", async () => {
     const { board, calls } = fakeLinear({ WorkflowStates: [states] });
 
-    await expect(board.moveCard("id-MEN-1", "Shipped")).rejects.toThrow('no state "Shipped"');
+    await expect(board.moveCard(cardId("id-MEN-1"), "Shipped")).rejects.toThrow('no state "Shipped"');
     expect(calls.some((call) => call.query.includes("MoveIssue"))).toBe(false);
   });
 
   it("signs comments with the agent role, since every write appears as the API key's owner", async () => {
     const { board, calls } = fakeLinear({ CreateComment: [{ data: { commentCreate: { success: true } } }] });
 
-    await board.comment("id-MEN-1", "All tests pass.", "builder");
+    await board.comment(cardId("id-MEN-1"), "All tests pass.", "builder");
 
     expect(calls[0]?.variables).toEqual({ issueId: "id-MEN-1", body: "**[agent:builder]**\n\nAll tests pass." });
   });

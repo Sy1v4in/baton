@@ -1,4 +1,4 @@
-import type { IgnoredReason } from "@baton/dispatcher-records";
+import type { BoardId, CardKey, IgnoredReason, Repository, RunId } from "@baton/dispatcher-records";
 import { describe, expect, it } from "vitest";
 import { dashboard, dispatcherAt, newStatus } from "./helpers.ts";
 import { type SseMessage, subscribe } from "./sse.ts";
@@ -24,8 +24,8 @@ describe("GET /api/boards", () => {
         baseFetch: "failed",
         lastPollFailure: { message: "fetch failed", count: 3, at: "2026-12-09T09:59:30.000Z" },
         verdicts: [
-          { repository: "acme/menu", cardKey: "MEN-1", title: "Add the endpoint", verdict: "running", runId: "acme/menu/MEN-1/1" },
-          { repository: "acme/menu", cardKey: "MEN-2", title: "Fix the menu", verdict: "waiting", reason: "no free slot" },
+          { repository: "acme/menu" as Repository, cardKey: "MEN-1" as CardKey, title: "Add the endpoint", verdict: "running", runId: "acme/menu/MEN-1/1" as RunId },
+          { repository: "acme/menu" as Repository, cardKey: "MEN-2" as CardKey, title: "Fix the menu", verdict: "waiting", reason: "no free slot" },
         ],
       }),
     );
@@ -54,11 +54,11 @@ describe("GET /api/boards", () => {
   it("groups the ignored cards by reason, with their count, reasons in alphabetical order", async () => {
     const server = await dashboard({ now: () => TICK + 1_000 });
     const ignored = (cardKey: string, reason: IgnoredReason) =>
-      ({ repository: "acme/menu", cardKey, title: `Card ${cardKey}`, verdict: "ignored", reason }) as const;
+      ({ repository: "acme/menu" as Repository, cardKey: cardKey as CardKey, title: `Card ${cardKey}`, verdict: "ignored", reason }) as const;
     await dispatcherAt(server, () => TICK).writeStatus(
       newStatus({
         verdicts: [
-          { repository: "acme/menu", cardKey: "MEN-1", title: "Card MEN-1", verdict: "waiting", reason: "no free slot" },
+          { repository: "acme/menu" as Repository, cardKey: "MEN-1" as CardKey, title: "Card MEN-1", verdict: "waiting", reason: "no free slot" },
           ignored("MEN-2", "no label gate"),
           ignored("MEN-3", "Driver present"),
           ignored("MEN-4", "no label gate"),
@@ -86,7 +86,7 @@ describe("GET /api/boards", () => {
     let now = TICK + 2 * POLL_INTERVAL_MS;
     const server = await dashboard({ now: () => now });
     await dispatcherAt(server, () => TICK).writeStatus(newStatus({ pollIntervalMs: POLL_INTERVAL_MS }));
-    await dispatcherAt(server, () => TICK).writeStatus(newStatus({ boardId: "github:acme/projects/3", pollIntervalMs: 60_000 }));
+    await dispatcherAt(server, () => TICK).writeStatus(newStatus({ boardId: "github:acme/projects/3" as BoardId, pollIntervalMs: 60_000 }));
 
     const liveness = async () =>
       ((await (await server.get("/api/boards")).json()).boards as { boardId: string; liveness: string }[]).map(

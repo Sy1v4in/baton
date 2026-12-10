@@ -1,4 +1,5 @@
-import type { Board, Card, CardListing, CardQuery, IgnoredCard } from "../board.ts";
+import type { BoardId, CardKey, Repository } from "@baton/dispatcher-records";
+import type { Board, Card, CardId, CardListing, CardQuery, IgnoredCard } from "../board.ts";
 import { gitRunner, originRemote } from "../git.ts";
 import type { BoardModule } from "./module.ts";
 
@@ -45,7 +46,7 @@ export type LinearBoardOptions = {
   apiKey: string;
   teamKey: string;
   /** The `owner/repo` every card of the team lands in: Linear issues carry no repository of their own. */
-  repository: string;
+  repository: Repository;
   fetch?: typeof fetch;
 };
 
@@ -53,7 +54,7 @@ export type LinearBoardOptions = {
 export class LinearBoard implements Board {
   private readonly apiKey: string;
   private readonly teamKey: string;
-  private readonly repository: string;
+  private readonly repository: Repository;
   private readonly fetch: typeof fetch;
   private stateIds?: Promise<Map<string, string>>;
 
@@ -113,14 +114,14 @@ export class LinearBoard implements Board {
     return cards;
   }
 
-  async moveCard(cardId: string, state: string): Promise<void> {
+  async moveCard(cardId: CardId, state: string): Promise<void> {
     const stateId = (await this.stateIdsByName()).get(state);
     if (!stateId) throw new Error(`Linear team ${this.teamKey} has no state "${state}"`);
     const data = await this.request<{ issueUpdate: { success: boolean } }>(MOVE_ISSUE, { id: cardId, stateId });
     if (!data.issueUpdate.success) throw new Error(`Linear refused to move ${cardId} to "${state}"`);
   }
 
-  async comment(cardId: string, markdown: string, author: string): Promise<void> {
+  async comment(cardId: CardId, markdown: string, author: string): Promise<void> {
     const body = `**[agent:${author}]**\n\n${markdown}`;
     const data = await this.request<{ commentCreate: { success: boolean } }>(CREATE_COMMENT, { issueId: cardId, body });
     if (!data.commentCreate.success) throw new Error(`Linear refused the comment on ${cardId}`);
@@ -153,10 +154,10 @@ export class LinearBoard implements Board {
   }
 }
 
-function toCard(issue: IssueNode, repository: string): Card {
+function toCard(issue: IssueNode, repository: Repository): Card {
   return {
-    id: issue.id,
-    key: issue.identifier,
+    id: issue.id as CardId,
+    key: issue.identifier as CardKey,
     title: issue.title,
     description: issue.description ?? "",
     state: issue.state.name,
@@ -177,14 +178,14 @@ export const linear: BoardModule = {
     const apiKey = env.LINEAR_API_KEY as string;
     const teamKey = env.LINEAR_TEAM_KEY ?? "MEN";
     return {
-      id: `linear:${teamKey}`,
+      id: `linear:${teamKey}` as BoardId,
       description: `Linear team ${teamKey}`,
       defaults: { claim: "In Progress", success: "In Review", label: "agent" },
       // Linear links a pull request to the issue whose identifier follows a magic word such as "Part of".
       cardReference: (card) => card.key,
       async open(repoPath) {
         const origin = await originRemote(gitRunner(repoPath));
-        const repository = `${origin.owner}/${origin.repo}`;
+        const repository = `${origin.owner}/${origin.repo}` as Repository;
         return { board: new LinearBoard({ apiKey, teamKey, repository }), repository };
       },
     };

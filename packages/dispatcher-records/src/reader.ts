@@ -3,6 +3,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { entriesOf, readBufferOrNull, readOrNull } from "./files.ts";
 import { RUN_FILE, runDirOf, runsDir, statusDir, statusFile, TIMELINE_FILE, TRANSCRIPT_DIR } from "./layout.ts";
 import {
+  type BoardId,
   type DispatcherStatus,
   dispatcherStatusSchema,
   type RunRecord,
@@ -78,7 +79,7 @@ export class RecordsReader {
   }
 
   /** The latest dispatcher status of the board, or null when no dispatcher has written one. */
-  async readStatus(boardId: string): Promise<DispatcherStatus | null> {
+  async readStatus(boardId: BoardId): Promise<DispatcherStatus | null> {
     const raw = await readOrNull(statusFile(this.dir, boardId));
     return raw === null ? null : dispatcherStatusSchema.parse(JSON.parse(raw));
   }

@@ -2,9 +2,9 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { RecordsReader, RecordsWriter } from "@baton/dispatcher-records";
+import { type BoardId, type CardKey, type Repository, RecordsReader, RecordsWriter } from "@baton/dispatcher-records";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Card, CardListing, CardQuery } from "../src/board.ts";
+import type { Card, CardId, CardListing, CardQuery } from "../src/board.ts";
 import { InMemoryBoard } from "../src/boards/memory.ts";
 import { type AgentJob, type AgentOutcome, type AgentRunner, type Logger, type Publisher, Dispatcher } from "../src/dispatcher.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "../src/rules.ts";
@@ -36,7 +36,12 @@ const reviewer: Rule = {
 const silent = { info() {}, warn() {}, error() {} };
 
 function card(id: string, overrides: Partial<Card> = {}): Card {
-  return { id, key: `MEN-${id}`, title: `Card ${id}`, description: "", state: "Ready", labels: ["agent"], repository: "acme/menu", ...overrides };
+  return { id: cardId(id), key: `MEN-${id}` as CardKey, title: `Card ${id}`, description: "", state: "Ready", labels: ["agent"], repository: "acme/menu" as Repository, ...overrides };
+}
+
+/** Test ids are plain strings; branded where a card id is expected. */
+function cardId(id: string): CardId {
+  return id as CardId;
 }
 
 function config(overrides: Partial<DispatcherConfig> = {}): DispatcherConfig {
@@ -119,7 +124,7 @@ class OwnershipBoard extends ClaimBoard {
   }
 }
 
-const BOARD_ID = "linear:MEN";
+const BOARD_ID = "linear:MEN" as BoardId;
 const POLL_INTERVAL_MS = 30_000;
 const recordsDirs: string[] = [];
 afterEach(() => {
@@ -154,7 +159,7 @@ function setup<B extends InMemoryBoard = InMemoryBoard>(cards: Card[], dispatche
   const dispatcher = new Dispatcher(board, runner, dispatcherConfig, {
     records: options.writer ?? new RecordsWriter({ dir, secrets: options.secrets }),
     boardId: BOARD_ID,
-    repositories: ["acme/menu"],
+    repositories: ["acme/menu" as Repository],
     pollIntervalMs: POLL_INTERVAL_MS,
     dashboardUrl: options.dashboardUrl,
     publisher: options.publisher,
@@ -188,14 +193,14 @@ describe("Dispatcher", () => {
 
     await dispatcher.tick();
 
-    expect(board.card("1").state).toBe("Ready");
+    expect(board.card(cardId("1")).state).toBe("Ready");
     expect(runner.runs).toHaveLength(0);
     expect(errors).toEqual(["MEN-1: could not fetch the base branch origin/main: offline"]);
 
     runner.refreshFailure = undefined;
     await dispatcher.tick();
 
-    expect(board.card("1").state).toBe("In Progress");
+    expect(board.card(cardId("1")).state).toBe("In Progress");
     expect(runner.runFor("1").refreshesBefore).toBe(1);
   });
 
@@ -204,7 +209,7 @@ describe("Dispatcher", () => {
 
     await dispatcher.tick();
 
-    expect(board.card("1").state).toBe("In Progress");
+    expect(board.card(cardId("1")).state).toBe("In Progress");
     expect(runner.runs).toHaveLength(1);
     expect(runner.runFor("1").job.rule.role).toBe("builder");
   });
@@ -214,7 +219,7 @@ describe("Dispatcher", () => {
 
     await dispatcher.tick();
 
-    expect(board.card("1").state).toBe("Ready");
+    expect(board.card(cardId("1")).state).toBe("Ready");
     expect(runner.runs).toHaveLength(0);
   });
 
@@ -232,7 +237,7 @@ describe("Dispatcher", () => {
 
     await dispatcher.tick();
     expect(runner.runs).toHaveLength(2);
-    expect(board.card("3").state).toBe("Ready");
+    expect(board.card(cardId("3")).state).toBe("Ready");
 
     runner.runFor("1").finish(outcome("done"));
     // The slot frees once the run is closed, a little after the card has moved.
@@ -240,7 +245,7 @@ describe("Dispatcher", () => {
       await dispatcher.tick();
       expect(runner.runs).toHaveLength(3);
     });
-    expect(board.card("3").state).toBe("In Progress");
+    expect(board.card(cardId("3")).state).toBe("In Progress");
   });
 
   it("moves a finished card to the success state and posts the agent's report", async () => {
@@ -250,7 +255,7 @@ describe("Dispatcher", () => {
     runner.runFor("1").finish(outcome("done", "Added the endpoint and its tests."));
     await dispatcher.idle();
 
-    expect(board.card("1").state).toBe("In Review");
+    expect(board.card(cardId("1")).state).toBe("In Review");
     expect(board.comments).toEqual([
       expect.objectContaining({ markdown: expect.stringContaining("Run started") }),
       expect.objectContaining({ cardId: "1", author: "builder", markdown: expect.stringContaining("Added the endpoint") }),
@@ -266,7 +271,7 @@ describe("Dispatcher", () => {
     runner.runFor("1").finish(outcome("blocked", "Which currency should totals use?"));
     await dispatcher.idle();
 
-    expect(board.card("1").state).toBe("Blocked");
+    expect(board.card(cardId("1")).state).toBe("Blocked");
     expect(board.comments.at(-1)?.markdown).toContain("Which currency");
   });
 
@@ -277,7 +282,7 @@ describe("Dispatcher", () => {
     runner.runFor("1").crash(new Error("sandbox could not start"));
     await dispatcher.idle();
 
-    expect(board.card("1").state).toBe("Blocked");
+    expect(board.card(cardId("1")).state).toBe("Blocked");
     expect(board.comments.at(-1)?.markdown).toBe("Agent failed: sandbox could not start");
   });
 
@@ -285,12 +290,12 @@ describe("Dispatcher", () => {
     const { board, runner, dispatcher } = setup([card("1")]);
     await dispatcher.tick();
 
-    await board.moveCard("1", "Backlog");
+    await board.moveCard(cardId("1"), "Backlog");
     await dispatcher.tick();
     await dispatcher.idle();
 
     expect(runner.runFor("1").signal.aborted).toBe(true);
-    expect(board.card("1").state).toBe("Backlog");
+    expect(board.card(cardId("1")).state).toBe("Backlog");
     expect(board.comments.at(-1)?.markdown).toBe('Agent stopped: card was moved to "Backlog".');
   });
 
@@ -298,12 +303,12 @@ describe("Dispatcher", () => {
     const { board, runner, dispatcher } = setup([card("1")]);
     await dispatcher.tick();
 
-    board.add({ ...board.card("1"), labels: [] });
+    board.add({ ...board.card(cardId("1")), labels: [] });
     await dispatcher.tick();
     await dispatcher.idle();
 
     expect(runner.runFor("1").signal.aborted).toBe(true);
-    expect(board.card("1").state).toBe("In Progress");
+    expect(board.card(cardId("1")).state).toBe("In Progress");
     expect(board.comments.at(-1)?.markdown).toBe('Agent stopped: card in "In Progress" no longer carries the label gate "agent".');
   });
 
@@ -316,7 +321,7 @@ describe("Dispatcher", () => {
     const { board, dispatcher } = setup([], config(), { board: new ForgetfulBoard(STATES, [card("1")]) });
     await dispatcher.tick();
 
-    await board.moveCard("1", "Done");
+    await board.moveCard(cardId("1"), "Done");
     await dispatcher.tick();
     await dispatcher.idle();
 
@@ -328,12 +333,12 @@ describe("Dispatcher", () => {
     await dispatcher.tick();
 
     // The human moved the card back without clearing its Driver: the board now ignores it.
-    await board.moveCard("1", "Ready");
+    await board.moveCard(cardId("1"), "Ready");
     await dispatcher.tick();
     await dispatcher.idle();
 
     expect(runner.runFor("1").signal.aborted).toBe(true);
-    expect(board.card("1").state).toBe("Ready");
+    expect(board.card(cardId("1")).state).toBe("Ready");
     expect(board.comments.at(-1)?.markdown).toBe('Agent stopped: card was moved to "Ready" (ignored: Driver present).');
   });
 
@@ -341,7 +346,7 @@ describe("Dispatcher", () => {
     const { board, dispatcher } = setup([card("1")], config({ rules: [builder, reviewer] }));
     await dispatcher.tick();
 
-    await board.moveCard("1", "In Review");
+    await board.moveCard(cardId("1"), "In Review");
     await dispatcher.tick();
     await dispatcher.idle();
 
@@ -359,7 +364,7 @@ describe("Dispatcher", () => {
     await dispatcher.tick();
     await dispatcher.tick();
 
-    expect(board.card("1").state).toBe("Ready");
+    expect(board.card(cardId("1")).state).toBe("Ready");
     expect(board.claims.map((claim) => claim.cardId)).toEqual(["2"]);
     expect(board.comments.map((comment) => comment.cardId)).toEqual(["2"]);
     expect(runner.runs.map((run) => run.job.card.id)).toEqual(["2"]);
@@ -370,7 +375,7 @@ describe("Dispatcher", () => {
 
     await dispatcher.tick();
 
-    expect(board.card("1").state).toBe("Blocked");
+    expect(board.card(cardId("1")).state).toBe("Blocked");
     expect(runner.runs).toHaveLength(0);
     expect(board.comments.at(-1)?.markdown).toContain("No agent is working on this card");
   });
@@ -387,7 +392,7 @@ describe("Dispatcher", () => {
     expect(publisher.calls[0]?.card.id).toBe("1");
     expect(publisher.calls[0]?.outcome.branch).toBe("agent/men-1");
     expect(board.comments.at(-1)?.markdown).toContain("https://github.com/Sy1v4in/psst/pull/9");
-    expect(board.card("1").state).toBe("In Review");
+    expect(board.card(cardId("1")).state).toBe("In Review");
   });
 
   it("moves a card to the failure state when publishing fails, without re-running the agent", async () => {
@@ -399,7 +404,7 @@ describe("Dispatcher", () => {
     runner.runFor("1").finish(outcome("done"));
     await dispatcher.idle();
 
-    expect(board.card("1").state).toBe("Blocked");
+    expect(board.card(cardId("1")).state).toBe("Blocked");
     expect(board.comments.at(-1)?.markdown).toBe("Publishing failed: rate limited");
     await dispatcher.tick();
     expect(runner.runs).toHaveLength(1);
@@ -430,7 +435,7 @@ describe("Dispatcher", () => {
     await dispatcher.idle();
     await dispatcher.tick();
 
-    expect(board.card("1").state).toBe("Reviewing");
+    expect(board.card(cardId("1")).state).toBe("Reviewing");
     expect(runner.runs.map((entry) => entry.job.rule.role)).toEqual(["builder", "reviewer"]);
   });
 
@@ -441,13 +446,13 @@ describe("Dispatcher", () => {
     await dispatcher.stopAll("the dispatcher was shut down");
 
     expect(runner.runFor("1").signal.aborted).toBe(true);
-    expect(board.card("1").state).toBe("In Progress");
+    expect(board.card(cardId("1")).state).toBe("In Progress");
     expect(board.comments.at(-1)?.markdown).toBe("Agent stopped: the dispatcher was shut down.");
   });
 
   it("keeps dispatching other cards when the board rejects an update for one of them", async () => {
     class FlakyBoard extends InMemoryBoard {
-      override async moveCard(cardId: string, state: string): Promise<void> {
+      override async moveCard(cardId: CardId, state: string): Promise<void> {
         if (cardId === "1") throw new Error("rate limited");
         return super.moveCard(cardId, state);
       }
@@ -456,7 +461,7 @@ describe("Dispatcher", () => {
 
     await dispatcher.tick();
 
-    expect(board.card("1").state).toBe("Ready");
+    expect(board.card(cardId("1")).state).toBe("Ready");
     expect(runner.runs.map((entry) => entry.job.card.id)).toEqual(["2"]);
   });
 });
@@ -495,14 +500,14 @@ describe("Dispatcher records", () => {
     runner.runFor("1").finish(outcome("blocked"));
     await dispatcher.idle();
 
-    await board.moveCard("1", "Ready");
+    await board.moveCard(cardId("1"), "Ready");
     await dispatcher.tick();
 
     expect((await reader.listRuns()).map((run) => run.id).sort()).toEqual(["acme/menu/MEN-1/1", "acme/menu/MEN-1/2"]);
   });
 
   it("never shares a run between cards with the same key in two repositories", async () => {
-    const { reader, dispatcher } = setup([card("1", { key: "12", repository: "acme/menu" }), card("2", { key: "12", repository: "acme/psst" })]);
+    const { reader, dispatcher } = setup([card("1", { key: "12" as CardKey, repository: "acme/menu" as Repository }), card("2", { key: "12" as CardKey, repository: "acme/psst" as Repository })]);
 
     await dispatcher.tick();
 
@@ -577,7 +582,7 @@ describe("Dispatcher records", () => {
     const { board, reader, dispatcher } = setup([card("1")]);
     await dispatcher.tick();
 
-    await board.moveCard("1", "Backlog");
+    await board.moveCard(cardId("1"), "Backlog");
     await dispatcher.tick();
     await dispatcher.idle();
 
@@ -711,7 +716,7 @@ describe("Dispatcher records", () => {
     const { board, reader, dispatcher } = setup([card("1")]);
     await dispatcher.tick();
 
-    await board.moveCard("1", "Backlog");
+    await board.moveCard(cardId("1"), "Backlog");
     await dispatcher.tick();
     await dispatcher.idle();
 
@@ -818,13 +823,13 @@ describe("Dispatcher records", () => {
       expect.stringContaining("Added the endpoint."),
     ]);
     expect(board.comments.at(-1)?.markdown).not.toContain("Open the run");
-    expect(board.card("1").state).toBe("In Review");
+    expect(board.card(cardId("1")).state).toBe("In Review");
   });
 
   it("keeps the run when the \"Run started\" comment is refused", async () => {
     class RefusesFirstComment extends InMemoryBoard {
       private refused = false;
-      override async comment(cardId: string, markdown: string, author: string): Promise<void> {
+      override async comment(cardId: CardId, markdown: string, author: string): Promise<void> {
         if (!this.refused) {
           this.refused = true;
           throw new Error("rate limited");
@@ -843,7 +848,7 @@ describe("Dispatcher records", () => {
     await dispatcher.idle();
 
     expect(warnings).toEqual(["MEN-1: could not announce the run: rate limited"]);
-    expect(board.card("1").state).toBe("In Review");
+    expect(board.card(cardId("1")).state).toBe("In Review");
     expect((await reader.readRun("acme/menu/MEN-1/1"))?.run.outcome).toBe("done");
   });
 
@@ -909,7 +914,7 @@ describe("Dispatcher status", () => {
     runner.runFor("1").finish(outcome("blocked"));
     await dispatcher.idle();
     // Back to the trigger state with the Driver of its first run left.
-    await board.moveCard("1", "Ready");
+    await board.moveCard(cardId("1"), "Ready");
 
     await dispatcher.tick();
 
@@ -927,7 +932,7 @@ describe("Dispatcher status", () => {
   it("gives a card whose claim the board refused the reason it waits, and starts it once the board accepts", async () => {
     class RefusingBoard extends InMemoryBoard {
       refusal?: Error = new Error("Linear API error (HTTP 503): service unavailable\nretry later");
-      override async moveCard(cardId: string, state: string): Promise<void> {
+      override async moveCard(cardId: CardId, state: string): Promise<void> {
         if (this.refusal) throw this.refusal;
         return super.moveCard(cardId, state);
       }
@@ -957,7 +962,7 @@ describe("Dispatcher status", () => {
     const { board, reader, dispatcher } = setup([], config(), { board: new OwnershipBoard(STATES, [card("1")]) });
     await dispatcher.tick();
 
-    await board.moveCard("1", "Ready");
+    await board.moveCard(cardId("1"), "Ready");
     await dispatcher.tick();
 
     const verdicts = (await reader.readStatus(BOARD_ID))?.verdicts ?? [];
@@ -1054,7 +1059,7 @@ describe("Board guard", () => {
     await expect(dispatcher.takeBoard()).rejects.toThrow(
       `board ${BOARD_ID} is already watched by process ${otherLivePid} on ${hostname()}`,
     );
-    expect(board.card("1").state).toBe("Ready");
+    expect(board.card(cardId("1")).state).toBe("Ready");
     expect(runner.runs).toHaveLength(0);
   });
 
@@ -1108,7 +1113,7 @@ describe("Startup sweep", () => {
   it("closes the runs a previous process left open as interrupted, whatever their card's state, with a timeline event", async () => {
     const dir = recordsDir();
     const previous = await diedRunning(dir, [card("1"), card("2")]);
-    await previous.board.moveCard("2", "Ready");
+    await previous.board.moveCard(cardId("2"), "Ready");
     const { reader, dispatcher } = setup([], config(), { records: dir });
 
     await dispatcher.takeBoard();
@@ -1130,10 +1135,10 @@ describe("Startup sweep", () => {
     previous.runner.runFor("1").finish(outcome("done"));
     await previous.dispatcher.idle();
     const otherBoard = await new RecordsWriter({ dir }).openRun({
-      repository: "acme/menu",
-      cardKey: "MEN-9",
+      repository: "acme/menu" as Repository,
+      cardKey: "MEN-9" as CardKey,
       cardTitle: "Card 9",
-      boardId: "github:acme/projects/3",
+      boardId: "github:acme/projects/3" as BoardId,
       role: "builder",
       harness: "claude",
       model: "sonnet",
@@ -1157,7 +1162,7 @@ describe("Startup sweep", () => {
     const previous = await diedRunning(dir, [card("1")]);
     previous.runner.runFor("1").crash(new Error("out of memory"));
     await previous.dispatcher.idle();
-    await previous.board.moveCard("1", "Ready");
+    await previous.board.moveCard(cardId("1"), "Ready");
     await previous.dispatcher.tick();
     const { board, reader, dispatcher } = setup([card("1", { state: "In Progress" })], config(), {
       records: dir,
@@ -1168,7 +1173,7 @@ describe("Startup sweep", () => {
 
     await dispatcher.tick();
 
-    expect(board.card("1").state).toBe("Blocked");
+    expect(board.card(cardId("1")).state).toBe("Blocked");
     expect(board.comments.at(-1)?.markdown).toBe(`${STALE_CLAIM}\n\n[Open the run](http://localhost:4300/runs/acme/menu/MEN-1/2)`);
     expect(await reader.readRun("acme/menu/MEN-1/2")).toEqual(swept);
     expect((await reader.listRuns()).map((run) => run.outcome)).toEqual(["interrupted", "failed"]);
