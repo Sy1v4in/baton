@@ -12,16 +12,16 @@ Dispatcher ── règles : état déclencheur → rôle d'agent
 Sandcastle run()  →  sandbox locale (Seatbelt) ou cloud (E2B, label `agent:cloud`)
    │  l'agent rend {status, summary} ; il n'a aucun accès au kanban
    ▼
-[GitHub] l'hôte pousse la branche et ouvre la PR (Part of #N)
+[dépôt sur GitHub] l'hôte pousse la branche et ouvre la PR (Part of #N, Part of MEN-123)
    ▼
 Le dispatcher commente la carte et la déplace
 ```
 
 ## Principes
 
-- **Le kanban est interchangeable.** Le cœur ne connaît que l'interface `Board` (`packages/dispatcher/src/board.ts`) : `states`, `listCards`, `moveCard`, `comment`. Linear est un adaptateur (`packages/dispatcher/src/boards/linear.ts`), GitHub Projects v2 un autre (`packages/dispatcher/src/boards/github.ts`) ; `packages/dispatcher/src/boards/memory.ts` sert aux tests et d'amorce pour un kanban interne. `BOARD=linear|github` choisit l'adaptateur au démarrage dans `BOARD_MODULES` (`packages/dispatcher/src/boards/index.ts`) : chaque module lit ses propres variables, ses états et son label par défaut, et dit où atterrissent ses cartes et comment le travail est publié. Ajouter un kanban, c'est un adaptateur, un module et une entrée dans ce registre.
+- **Le kanban est interchangeable.** Le cœur ne connaît que l'interface `Board` (`packages/dispatcher/src/board.ts`) : `states`, `listCards`, `moveCard`, `comment`. Linear est un adaptateur (`packages/dispatcher/src/boards/linear.ts`), GitHub Projects v2 un autre (`packages/dispatcher/src/boards/github.ts`) ; `packages/dispatcher/src/boards/memory.ts` sert aux tests et d'amorce pour un kanban interne. `BOARD=linear|github` choisit l'adaptateur au démarrage dans `BOARD_MODULES` (`packages/dispatcher/src/boards/index.ts`) : chaque module lit ses propres variables, ses états et son label par défaut, dit où atterrissent ses cartes et comment une PR les cite. Ajouter un kanban, c'est un adaptateur, un module et une entrée dans ce registre.
 - **Pull plutôt que push.** Le dispatcher lit l'état courant des cartes à chaque tick (level-triggered). Un redémarrage ou un poll manqué se rattrape au tick suivant, sans base de données ni URL publique. Un webhook pourra s'ajouter plus tard comme simple signal de réveil.
-- **Les agents ne touchent pas au kanban.** Ils reçoivent le titre et la description de la carte et rendent un résultat structuré. Pas de token de kanban ni de token GitHub dans la sandbox : le push de la branche et l'ouverture de la PR sont faits par l'hôte (`packages/dispatcher/src/publisher.ts`), après le rapport `done`.
+- **Les agents ne touchent pas au kanban.** Ils reçoivent le titre et la description de la carte et rendent un résultat structuré. Pas de token de kanban ni de token GitHub dans la sandbox : le push de la branche et l'ouverture de la PR sont faits par l'hôte (`packages/dispatcher/src/publisher.ts`), après le rapport `done`. La publication suit l'hébergeur du remote `origin` de `REPO_PATH`, pas le board (ADR 0008) : sur github.com, avec `GITHUB_TOKEN`, une carte Linear ouvre aussi sa PR. Sans token ou sur un autre hébergeur, rien n'est publié et le log de démarrage le dit.
 - **Jamais de re-run automatique.** Une carte laissée dans un état claim sans agent vivant (redémarrage, échec de mise à jour) est commentée et déplacée en `Blocked` (stale claim). Le seul chemin de re-dispatch est volontaire : remettre la carte dans son état déclencheur.
 
 ## Cycle d'une carte (règle `builder` par défaut)

@@ -1,7 +1,6 @@
 import type { Board, Card, CardListing, CardQuery, IgnoredCard, IgnoredReason } from "../board.ts";
 import { positiveInt } from "../env.ts";
 import { graphqlRequest } from "../github/graphql.ts";
-import { GitHubPublisher } from "../publisher.ts";
 import type { BoardModule } from "./module.ts";
 
 const PAGE_SIZE = 100;
@@ -283,8 +282,8 @@ function ownership(issue: IssueContent, item: ItemNode): IgnoredReason | undefin
 }
 
 /**
- * A GitHub Projects v2 board: its cards are issues of one repository, and the dispatcher publishes each finished
- * card as a pull request on it. State names are the project's real (lower-cased) Status options.
+ * A GitHub Projects v2 board: its cards are issues of one repository. State names are the project's real
+ * (lower-cased) Status options.
  */
 export const github: BoardModule = {
   name: "github",
@@ -299,12 +298,10 @@ export const github: BoardModule = {
       id: `github:${owner}/projects/${projectNumber}`,
       description: `GitHub project #${projectNumber} on ${owner}/${repo}`,
       defaults: { claim: "In progress", success: "In review", label: "ready-for-agent" },
-      async open(repoPath) {
-        return {
-          board: new GitHubBoard({ token, owner, repo, projectNumber, driverField }),
-          repository: `${owner}/${repo}`,
-          publisher: new GitHubPublisher({ token, owner, repo, repoPath }),
-        };
+      // The card is an issue of the repository the pull request is opened on.
+      cardReference: (card) => `#${card.key}`,
+      async open() {
+        return { board: new GitHubBoard({ token, owner, repo, projectNumber, driverField }), repository: `${owner}/${repo}` };
       },
     };
   },
