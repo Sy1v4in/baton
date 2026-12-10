@@ -1,12 +1,12 @@
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { existsSync, realpathSync } from "node:fs";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { PiOptions } from "@ai-hero/sandcastle";
 import { afterEach, describe, expect, it } from "vitest";
 import { assertPiReaches, piAccess } from "../../src/harnesses/pi/access.ts";
 import { createPiHarness, piSettingsFromEnv, type PiSettings } from "../../src/harnesses/pi/index.ts";
 import type { ModelAccess } from "../../src/model-access.ts";
-import { cleanScratch, fixturePool, recordingProvider, rule } from "./fixtures.ts";
+import { cleanScratch, fixturePool, gitCheckout, recordingProvider, rule } from "./fixtures.ts";
 
 afterEach(cleanScratch);
 
@@ -17,14 +17,15 @@ async function harness(access: ModelAccess = litellm, settings: PiSettings = { t
   const recorder = recordingProvider<PiOptions>();
   const extensionsPool = await fixturePool(["pi-provider-litellm", "pi-subagents"]);
   const skillsPool = await fixturePool(["a", "b"]);
-  return { recorder, skillsPool, pi: createPiHarness({ access, settings, provider: recorder.factory, extensionsPool }) };
+  const checkout = await gitCheckout();
+  return { recorder, skillsPool, checkout, pi: createPiHarness({ access, settings, provider: recorder.factory, extensionsPool }) };
 }
 
 describe("pi harness", () => {
   it("stages skills, extensions and the gateway's config files in the one config home it exports", async () => {
-    const { pi, skillsPool } = await harness();
+    const { pi, skillsPool, checkout } = await harness();
 
-    const run = await pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: ["a"] } });
+    const run = await pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: ["a"] }, checkout });
 
     const configDir = run.env.PI_CODING_AGENT_DIR!;
     expect(run.mounts).toEqual([{ hostPath: configDir, sandboxPath: configDir }]);
@@ -38,19 +39,54 @@ describe("pi harness", () => {
     expect(existsSync(configDir)).toBe(false);
   });
 
-  it("names the credentials it hands the sandbox, even those only written to config files, for the records to redact", async () => {
+  it("mounts the checkout's instruction files the base ref tracks, read-only at their host path, for pi's upward context walk", async () => {
     const { pi, skillsPool } = await harness();
+    const checkout = await gitCheckout({ "AGENTS.md": "project", "CLAUDE.md": "claude", "README.md": "readme" });
 
-    const run = await pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: [] } });
+    const run = await pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: [] }, checkout });
+
+    const root = realpathSync(checkout.path);
+    expect(run.mounts.slice(1)).toEqual([
+      { hostPath: join(root, "AGENTS.md"), sandboxPath: join(root, "AGENTS.md"), readonly: true },
+      { hostPath: join(root, "CLAUDE.md"), sandboxPath: join(root, "CLAUDE.md"), readonly: true },
+    ]);
+    await run.dispose();
+  });
+
+  it("never mounts an instruction file the base ref does not track, so the host's local work stays out of the agent's context", async () => {
+    const { pi, skillsPool } = await harness();
+    const checkout = await gitCheckout({ "README.md": "readme" }, { "AGENTS.override.md": "local only", "AGENTS.md": "uncommitted" });
+
+    const run = await pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: [] }, checkout });
+
+    expect(run.mounts.slice(1)).toEqual([]);
+    await run.dispose();
+  });
+
+  it("skips a tracked instruction file the host has deleted", async () => {
+    const { pi, skillsPool } = await harness();
+    const checkout = await gitCheckout({ "AGENTS.md": "project" });
+    await rm(join(checkout.path, "AGENTS.md"));
+
+    const run = await pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: [] }, checkout });
+
+    expect(run.mounts.slice(1)).toEqual([]);
+    await run.dispose();
+  });
+
+  it("names the credentials it hands the sandbox, even those only written to config files, for the records to redact", async () => {
+    const { pi, skillsPool, checkout } = await harness();
+
+    const run = await pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: [] }, checkout });
 
     expect(run.secrets).toEqual(["vk", "iap"]);
     await run.dispose();
   });
 
   it("writes no config files for a gateway pi reaches through env, but still stages the extensions", async () => {
-    const { pi, skillsPool } = await harness({ gateway: "openrouter", apiKey: "sk-or" });
+    const { pi, skillsPool, checkout } = await harness({ gateway: "openrouter", apiKey: "sk-or" });
 
-    const run = await pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: [] } });
+    const run = await pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: [] }, checkout });
 
     const configDir = run.env.PI_CODING_AGENT_DIR!;
     expect(existsSync(join(configDir, "models.json"))).toBe(false);
@@ -59,9 +95,9 @@ describe("pi harness", () => {
   });
 
   it("builds the provider with the gateway's env and model, the thinking level and the relocated sessions dir", async () => {
-    const { pi, recorder, skillsPool } = await harness({ gateway: "openrouter", apiKey: "sk-or" }, { thinking: "low" });
+    const { pi, recorder, skillsPool, checkout } = await harness({ gateway: "openrouter", apiKey: "sk-or" }, { thinking: "low" });
 
-    const run = await pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: [] } });
+    const run = await pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: [] }, checkout });
     run.agent({ ...run.env, OPENROUTER_API_KEY: "stale" });
 
     const configDir = run.env.PI_CODING_AGENT_DIR!;
@@ -81,7 +117,7 @@ describe("pi harness", () => {
     const transcriptDir = "/records/runs/acme/menu/MEN-1/1/transcript";
     const pi = createPiHarness({ access: { gateway: "openrouter", apiKey: "sk-or" }, extensionsPool: await fixturePool(["pi-provider-litellm", "pi-subagents"]) });
 
-    const run = await pi.prepare({ rule: piRule, skills: { pool: await fixturePool([]), names: [] }, transcriptDir });
+    const run = await pi.prepare({ rule: piRule, skills: { pool: await fixturePool([]), names: [] }, checkout: await gitCheckout(), transcriptDir });
     const agent = run.agent({ ...run.env });
 
     // Before capture, pi's store names the directory the run's session will be written to.
@@ -93,7 +129,7 @@ describe("pi harness", () => {
     const skillsPool = await fixturePool([]);
     const pi = createPiHarness({ access: litellm, extensionsPool: await fixturePool(["pi-subagents"]) });
 
-    await expect(pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: [] } })).rejects.toThrow(
+    await expect(pi.prepare({ rule: piRule, skills: { pool: skillsPool, names: [] }, checkout: await gitCheckout() })).rejects.toThrow(
       'extensions/pool has no extension "pi-provider-litellm"',
     );
   });

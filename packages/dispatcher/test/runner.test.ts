@@ -132,7 +132,11 @@ describe("SandcastleRunner", () => {
     const outcome = await wired.runner.run({ card, rule, target: "local" }, new AbortController().signal);
 
     expect(outcome).toEqual({ status: "done", summary: "ok", branch: "agent/men-7", commits: ["abc"] });
-    expect(wired.jobs[0]).toEqual({ rule, skills: { pool: expect.stringMatching(/pool$/), names: ["tdd"] } });
+    expect(wired.jobs[0]).toEqual({
+      rule,
+      skills: { pool: expect.stringMatching(/pool$/), names: ["tdd"] },
+      checkout: { path: "/repo", baseRef: "origin/main" },
+    });
     expect(wired.extras[0]).toEqual({ mounts: [{ hostPath: "/staged", sandboxPath: "/staged" }], env: { CONFIG_HOME: "/staged" } });
     expect(wired.agentEnvs[0]).toEqual({ CONFIG_HOME: "/staged", SANDBOX_TMP: "/tmp/run" });
     expect(wired.runOptions()).toMatchObject({

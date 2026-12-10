@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { claudeAccessEnv } from "../../src/harnesses/claude/access.ts";
 import { claudeSettingsFromEnv, createClaudeHarness } from "../../src/harnesses/claude/index.ts";
 import type { ModelAccess } from "../../src/model-access.ts";
-import { cleanScratch, fixturePool, recordingProvider, rule } from "./fixtures.ts";
+import { cleanScratch, fixturePool, recordingProvider, rule, unusedCheckout } from "./fixtures.ts";
 
 afterEach(cleanScratch);
 
@@ -15,7 +15,7 @@ describe("claude harness", () => {
   it("stages the role's skills in a redirected config home the sandbox mounts", async () => {
     const pool = await fixturePool(["a", "b"]);
 
-    const run = await createClaudeHarness({ access }).prepare({ rule, skills: { pool, names: ["a"] } });
+    const run = await createClaudeHarness({ access }).prepare({ rule, skills: { pool, names: ["a"] }, checkout: unusedCheckout });
 
     const configDir = run.env.CLAUDE_CONFIG_DIR!;
     expect(existsSync(join(configDir, "skills", "a", "nested", "file.txt"))).toBe(true);
@@ -29,7 +29,7 @@ describe("claude harness", () => {
   it("stages nothing and keeps the default session store without skills", async () => {
     const recorder = recordingProvider<ClaudeCodeOptions>();
 
-    const run = await createClaudeHarness({ access, provider: recorder.factory }).prepare({ rule, skills: { pool: "/nowhere", names: [] } });
+    const run = await createClaudeHarness({ access, provider: recorder.factory }).prepare({ rule, skills: { pool: "/nowhere", names: [] }, checkout: unusedCheckout });
     run.agent({});
 
     expect(run.mounts).toEqual([]);
@@ -43,7 +43,7 @@ describe("claude harness", () => {
     const recorder = recordingProvider<ClaudeCodeOptions>();
     const litellm: ModelAccess = { gateway: "litellm", baseUrl: "https://litellm.example", virtualKey: "vk", bearerHelper: "printf fresh" };
 
-    const run = await createClaudeHarness({ access: litellm, provider: recorder.factory }).prepare({ rule, skills: { pool, names: ["a"] } });
+    const run = await createClaudeHarness({ access: litellm, provider: recorder.factory }).prepare({ rule, skills: { pool, names: ["a"] }, checkout: unusedCheckout });
     run.agent({ ...run.env, ANTHROPIC_AUTH_TOKEN: "stale", CLAUDE_CODE_TMPDIR: "/tmp/run" });
 
     const configDir = run.env.CLAUDE_CONFIG_DIR!;
@@ -70,7 +70,7 @@ describe("claude harness", () => {
     const recorder = recordingProvider<ClaudeCodeOptions>();
     const settings = claudeSettingsFromEnv({ ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-x", ANTHROPIC_BASE_URL: "ignored" });
 
-    const run = await createClaudeHarness({ access, settings, provider: recorder.factory }).prepare({ rule, skills: { pool: "/nowhere", names: [] } });
+    const run = await createClaudeHarness({ access, settings, provider: recorder.factory }).prepare({ rule, skills: { pool: "/nowhere", names: [] }, checkout: unusedCheckout });
     run.agent({});
 
     expect(settings).toEqual({ modelAliases: { ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-x" } });
@@ -82,7 +82,7 @@ describe("claude harness", () => {
     const pool = await fixturePool(["a"]);
     const recorder = recordingProvider<ClaudeCodeOptions>();
 
-    const run = await createClaudeHarness({ access, provider: recorder.factory }).prepare({ rule, skills: { pool, names: ["a"] } });
+    const run = await createClaudeHarness({ access, provider: recorder.factory }).prepare({ rule, skills: { pool, names: ["a"] }, checkout: unusedCheckout });
     run.agent({});
 
     expect(recorder.calls[0]?.options?.sessionStorage).toBeUndefined();
@@ -93,7 +93,7 @@ describe("claude harness", () => {
     const pool = await fixturePool(["a"]);
     const transcriptDir = "/records/runs/acme/menu/MEN-1/1/transcript";
 
-    const run = await createClaudeHarness({ access }).prepare({ rule, skills: { pool, names: ["a"] }, transcriptDir });
+    const run = await createClaudeHarness({ access }).prepare({ rule, skills: { pool, names: ["a"] }, checkout: unusedCheckout, transcriptDir });
     const agent = run.agent({ ...run.env });
 
     expect(agent.sessionStorage?.hostSessionFilePath("/repo", "0b1c")).toBe(join(transcriptDir, "-repo", "0b1c.jsonl"));
@@ -103,7 +103,7 @@ describe("claude harness", () => {
   it("fails on a skill the pool does not have", async () => {
     const pool = await fixturePool(["a"]);
 
-    await expect(createClaudeHarness({ access }).prepare({ rule, skills: { pool, names: ["nope"] } })).rejects.toThrow(
+    await expect(createClaudeHarness({ access }).prepare({ rule, skills: { pool, names: ["nope"] }, checkout: unusedCheckout })).rejects.toThrow(
       'skills/pool has no skill "nope"',
     );
   });

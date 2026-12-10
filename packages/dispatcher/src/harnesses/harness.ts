@@ -5,7 +5,8 @@ import type { Rule, SandboxTarget } from "../rules.ts";
 /** The agent harnesses a rule can run on. */
 export type HarnessName = "claude" | "pi";
 
-export type SandboxMount = { hostPath: string; sandboxPath: string };
+/** A host path the sandbox exposes; `readonly` mounts cannot be written from inside. */
+export type SandboxMount = { hostPath: string; sandboxPath: string; readonly?: boolean };
 /** What a prepared run asks of the sandbox: host paths to mount and env for the agent. */
 export type SandboxExtras = { mounts: SandboxMount[]; env: Record<string, string> };
 
@@ -14,6 +15,8 @@ export type HarnessJob = {
   rule: Rule;
   /** The role's allowlisted skills and the pool they are copied from. */
   skills: { pool: string; names: string[] };
+  /** The host checkout the run's worktree is created in, and the ref the worktree forks from (ADR 0005). */
+  checkout: { path: string; baseRef: string };
   /**
    * The host directory the harness's session store captures the run's transcript into, instead of the
    * operator's own harness home. Absent when the run is not recorded: the store keeps its default then.
