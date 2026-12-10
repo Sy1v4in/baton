@@ -3,44 +3,15 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { RecordsWriter } from "@baton/dispatcher-records";
 import { remoteBase } from "./base.ts";
-import type { Board } from "./board.ts";
-import { GitHubBoard } from "./boards/github.ts";
-import { LinearBoard } from "./boards/linear.ts";
-import type { AppConfig } from "./config.ts";
-import { boardId, loadConfig, originRepository } from "./config.ts";
+import { loadConfig } from "./config.ts";
 import { Dispatcher } from "./dispatcher.ts";
-import { gitRunner } from "./git.ts";
 import { networkFailure } from "./network.ts";
 import { validateConfig } from "./rules.ts";
 import { defaultSandboxes, SandcastleRunner } from "./runner.ts";
-import { GitHubPublisher } from "./publisher.ts";
-
-/** The repository the board's cards land in, named on every Linear card and in the dispatcher status. */
-async function boardRepository(config: AppConfig): Promise<string> {
-  if (config.board.kind === "github") return `${config.board.github.owner}/${config.board.github.repo}`;
-  // Linear issues name no repository: their work lands in the one REPO_PATH was cloned from.
-  return originRepository(gitRunner(config.repoPath));
-}
-
-function buildBoard(config: AppConfig, repository: string): Board {
-  if (config.board.kind === "github") {
-    return new GitHubBoard(config.board.github);
-  }
-  return new LinearBoard({ ...config.board.linear, repository });
-}
-
-function describeBoard(config: AppConfig): string {
-  if (config.board.kind === "github") {
-    const github = config.board.github;
-    return `GitHub project #${github.projectNumber} on ${github.owner}/${github.repo}`;
-  }
-  return `Linear team ${config.board.linear.teamKey}`;
-}
 
 const config = loadConfig(process.env);
 await assertWorktree(config.repoPath);
-const repository = await boardRepository(config);
-const board = buildBoard(config, repository);
+const { board, repository, publisher } = await config.board.open(config.repoPath);
 const base = remoteBase(config.repoPath, config.baseBranch);
 
 const runner = new SandcastleRunner({
@@ -49,18 +20,9 @@ const runner = new SandcastleRunner({
   harnesses: config.harnesses,
   sandboxes: defaultSandboxes,
 });
-const publisher =
-  config.board.kind === "github"
-    ? new GitHubPublisher({
-        token: config.board.github.token,
-        owner: config.board.github.owner,
-        repo: config.board.github.repo,
-        repoPath: config.repoPath,
-      })
-    : undefined;
 const dispatcher = new Dispatcher(board, runner, config.dispatcher, {
   records: new RecordsWriter({ dir: config.recordsDir, secrets: config.secrets }),
-  boardId: boardId(config.board),
+  boardId: config.board.id,
   repositories: [repository],
   pollIntervalMs: config.pollIntervalMs,
   dashboardUrl: config.dashboardUrl,
@@ -79,7 +41,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => 
 
 const watched = config.dispatcher.rules.map((rule) => `"${rule.trigger}" -> ${rule.role}`).join(", ");
 console.info(
-  `Watching ${describeBoard(config)} (label "${config.dispatcher.label}") every ${config.pollIntervalMs / 1000}s: ${watched}`,
+  `Watching ${config.board.description} (label "${config.dispatcher.label}") every ${config.pollIntervalMs / 1000}s: ${watched}`,
 );
 console.info(`Recording runs in ${config.recordsDir}`);
 

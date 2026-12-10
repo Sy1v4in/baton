@@ -1,4 +1,6 @@
 import type { Board, Card, CardListing, CardQuery, IgnoredCard } from "../board.ts";
+import { gitRunner, originRepository } from "../git.ts";
+import type { BoardModule } from "./module.ts";
 
 const LINEAR_GRAPHQL_URL = "https://api.linear.app/graphql";
 const PAGE_SIZE = 100;
@@ -163,3 +165,25 @@ function toCard(issue: IssueNode, repository: string): Card {
     repository,
   };
 }
+
+/**
+ * A Linear team: its issues name no repository, so their work lands in the one the host checkout was cloned from.
+ * Nothing is published. State names follow the team's (MEN) casing.
+ */
+export const linear: BoardModule = {
+  name: "linear",
+  requiredEnv: ["LINEAR_API_KEY"],
+  fromEnv(env) {
+    const apiKey = env.LINEAR_API_KEY as string;
+    const teamKey = env.LINEAR_TEAM_KEY ?? "MEN";
+    return {
+      id: `linear:${teamKey}`,
+      description: `Linear team ${teamKey}`,
+      defaults: { claim: "In Progress", success: "In Review", label: "agent" },
+      async open(repoPath) {
+        const repository = await originRepository(gitRunner(repoPath));
+        return { board: new LinearBoard({ apiKey, teamKey, repository }), repository };
+      },
+    };
+  },
+};

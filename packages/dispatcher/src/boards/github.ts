@@ -1,5 +1,8 @@
 import type { Board, Card, CardListing, CardQuery, IgnoredCard, IgnoredReason } from "../board.ts";
+import { positiveInt } from "../env.ts";
 import { graphqlRequest } from "../github/graphql.ts";
+import { GitHubPublisher } from "../publisher.ts";
+import type { BoardModule } from "./module.ts";
 
 const PAGE_SIZE = 100;
 
@@ -278,3 +281,31 @@ function ownership(issue: IssueContent, item: ItemNode): IgnoredReason | undefin
   if (issue.assignees.nodes.length > 0) return "assignee present";
   return undefined;
 }
+
+/**
+ * A GitHub Projects v2 board: its cards are issues of one repository, and the dispatcher publishes each finished
+ * card as a pull request on it. State names are the project's real (lower-cased) Status options.
+ */
+export const github: BoardModule = {
+  name: "github",
+  requiredEnv: ["GITHUB_TOKEN", "GITHUB_OWNER", "GITHUB_REPO", "GITHUB_PROJECT_NUMBER"],
+  fromEnv(env) {
+    const token = env.GITHUB_TOKEN as string;
+    const owner = env.GITHUB_OWNER as string;
+    const repo = env.GITHUB_REPO as string;
+    const projectNumber = positiveInt(env, "GITHUB_PROJECT_NUMBER");
+    const driverField = env.GITHUB_DRIVER_FIELD ?? "Driver";
+    return {
+      id: `github:${owner}/projects/${projectNumber}`,
+      description: `GitHub project #${projectNumber} on ${owner}/${repo}`,
+      defaults: { claim: "In progress", success: "In review", label: "ready-for-agent" },
+      async open(repoPath) {
+        return {
+          board: new GitHubBoard({ token, owner, repo, projectNumber, driverField }),
+          repository: `${owner}/${repo}`,
+          publisher: new GitHubPublisher({ token, owner, repo, repoPath }),
+        };
+      },
+    };
+  },
+};
