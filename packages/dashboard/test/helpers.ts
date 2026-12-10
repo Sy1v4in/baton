@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type NewRun, type NewStatus, RecordsWriter } from "@kanban-agents/dispatcher-records";
+import { type NewRun, type NewStatus, RecordsWriter } from "@baton/dispatcher-records";
 import { afterEach } from "vitest";
 import { type Dashboard, startDashboard } from "../server/server.ts";
 

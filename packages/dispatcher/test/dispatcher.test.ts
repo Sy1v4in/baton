@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { RecordsReader, RecordsWriter } from "@kanban-agents/dispatcher-records";
+import { RecordsReader, RecordsWriter } from "@baton/dispatcher-records";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Card, CardListing, CardQuery } from "../src/board.ts";
 import { InMemoryBoard } from "../src/boards/memory.ts";

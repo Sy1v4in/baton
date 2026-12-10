@@ -1,4 +1,4 @@
-import { corruptRunRecord } from "@kanban-agents/dispatcher-records/testing";
+import { corruptRunRecord } from "@baton/dispatcher-records/testing";
 import { describe, expect, it } from "vitest";
 import { dashboard, dispatcherAt, newRun, newStatus } from "./helpers.ts";
 

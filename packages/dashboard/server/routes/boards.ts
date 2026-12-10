@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { type CardVerdict, type DispatcherStatus, isStale, type RecordsReader } from "@kanban-agents/dispatcher-records";
+import { type CardVerdict, type DispatcherStatus, isStale, type RecordsReader } from "@baton/dispatcher-records";
 import type { BoardStatus, BoardsResponse, IgnoredGroup } from "../../shared/boards.ts";
 import { openEventStream, type Route, type RouteContext, sendError, sendJson } from "../http.ts";
 

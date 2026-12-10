@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { defaultRecordsDir } from "@kanban-agents/dispatcher-records";
+import { defaultRecordsDir } from "@baton/dispatcher-records";
 import { z } from "zod";
 import type { DispatcherConfig, Rule } from "./rules.ts";
 import { HARNESS_MODULES } from "./harnesses/index.ts";

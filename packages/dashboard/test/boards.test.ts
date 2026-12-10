@@ -1,4 +1,4 @@
-import type { IgnoredReason } from "@kanban-agents/dispatcher-records";
+import type { IgnoredReason } from "@baton/dispatcher-records";
 import { describe, expect, it } from "vitest";
 import { dashboard, dispatcherAt, newStatus } from "./helpers.ts";
 import { type SseMessage, subscribe } from "./sse.ts";

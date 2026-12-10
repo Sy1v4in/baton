@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { defaultRecordsDir } from "@kanban-agents/dispatcher-records";
+import { defaultRecordsDir } from "@baton/dispatcher-records";
 import { startDashboard } from "./server.ts";
 
 const DEFAULT_PORT = 4300;

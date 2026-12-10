@@ -7,7 +7,7 @@ export function Layout({ children }: { children: ReactNode }) {
     <div className="mx-auto max-w-7xl px-4 py-6">
       <header className="mb-6 flex items-baseline gap-3">
         <Link href={homeHref} className="text-lg font-semibold tracking-tight">
-          kanban-agents
+          baton
         </Link>
         <span className="text-sm text-muted-foreground">dispatcher control room</span>
       </header>

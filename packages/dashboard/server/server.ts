@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { RecordsReader } from "@kanban-agents/dispatcher-records";
+import { RecordsReader } from "@baton/dispatcher-records";
 import { matchPath, type Route, sendError, unreadableRun } from "./http.ts";
 import { apiRoutes } from "./routes/index.ts";
 import { serveSpa } from "./spa.ts";

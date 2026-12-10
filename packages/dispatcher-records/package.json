@@ -1,5 +1,5 @@
 {
-  "name": "@kanban-agents/dispatcher-records",
+  "name": "@baton/dispatcher-records",
   "version": "0.1.0",
   "private": true,
   "description": "The dispatcher records on disk: record schemas, the dispatcher's writer and the dashboard's reader",

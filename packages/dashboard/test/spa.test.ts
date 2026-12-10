@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { dashboard } from "./helpers.ts";
 
-const INDEX = "<!doctype html><title>kanban-agents</title>";
+const INDEX = "<!doctype html><title>baton</title>";
 
 let staticDirs: string[] = [];
 afterEach(async () => {

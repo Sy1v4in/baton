@@ -2,7 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
-      <module fileurl="file://$PROJECT_DIR$/.idea/kanban-agents.iml" filepath="$PROJECT_DIR$/.idea/kanban-agents.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/baton.iml" filepath="$PROJECT_DIR$/.idea/baton.iml" />
     </modules>
   </component>
 </project>
