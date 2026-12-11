@@ -2154,3 +2154,148 @@ describe("Closing a finished spec", () => {
     expect(board.comments.at(-1)?.markdown).toContain("Move the card back to \"Ready\"");
   });
 });
+
+describe("Stopping a spec", () => {
+  it("stops a sub-card's builder when its spec leaves its claim state, then turns the sub-card into a stale claim", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+
+    await board.moveCard(cardId("9"), "Backlog");
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    expect(runner.runFor("1").signal.aborted).toBe(true);
+    expect(board.card(cardId("1")).state).toBe("In Progress");
+    expect(board.comments.at(-1)).toMatchObject({ cardId: "1", markdown: 'Agent stopped: spec `MEN-9` was moved to "Backlog".' });
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("Blocked");
+    expect(board.comments.at(-1)).toMatchObject({ cardId: "1", markdown: expect.stringContaining("No agent is working on this card") });
+  });
+
+  it("stops a sub-card's builder when its spec in its claim state loses the label gate", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+    // The spec is seen with the label gate in its claim state: from then on, losing it stops the spec.
+    await dispatcher.tick();
+
+    board.add({ ...board.card(cardId("9")), labels: [] });
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    expect(runner.runFor("1").signal.aborted).toBe(true);
+    expect(board.comments.at(-1)).toMatchObject({
+      cardId: "1",
+      markdown: 'Agent stopped: spec `MEN-9` in "In Progress" no longer carries the label gate "agent".',
+    });
+    await dispatcher.tick();
+    expect(board.card(cardId("1")).state).toBe("Blocked");
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+  });
+
+  it("stops every running sub-card of the spec, integrators too, and leaves its done sub-cards and integration branch alone", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, reader, dispatcher } = setup(
+      specWith("Backlog", subCard("1"), subCard("2"), subCard("3", { state: "Done" })),
+      config(),
+      { publisher, integration },
+    );
+    await dispatcher.tick();
+    integration.landings = [{ status: "conflict", files: ["src/orders.ts"] }];
+    runner.runFor("1").finish(outcome("done"));
+    const integrator = await nextRunFor(runner, "1", 1);
+    expect(integrator.job.rule.role).toBe("integrator");
+    integration.calls.length = 0;
+
+    // Moved to a watched state, where the board would dispatch it again: the comment still names where it went.
+    await board.moveCard(cardId("9"), "Ready");
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    expect(integrator.signal.aborted).toBe(true);
+    expect(runner.runFor("2").signal.aborted).toBe(true);
+    const stops = board.comments.filter((comment) => comment.markdown.startsWith("Agent stopped"));
+    expect(stops.map(({ cardId, author, markdown }) => ({ cardId, author, markdown }))).toEqual([
+      { cardId: "1", author: "integrator", markdown: 'Agent stopped: spec `MEN-9` was moved to "Ready".' },
+      { cardId: "2", author: "builder", markdown: 'Agent stopped: spec `MEN-9` was moved to "Ready".' },
+    ]);
+    expect((await reader.readRun("acme/menu/MEN-1/2"))?.run).toMatchObject({ role: "integrator", outcome: "stopped" });
+    expect((await reader.readRun("acme/menu/MEN-2/1"))?.run.outcome).toBe("stopped");
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("Blocked");
+    expect(board.card(cardId("2")).state).toBe("Blocked");
+    expect(board.card(cardId("3")).state).toBe("Done");
+    // Nothing lands on the integration branch, and it is never pushed.
+    expect(integration.calls.filter((call) => call.startsWith("land") || call.startsWith("close"))).toEqual([]);
+  });
+
+  it("stops a closing run when its spec leaves its claim state, naming the spec, and leaves the spec where it went", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, reader, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
+    await dispatcher.tick();
+    const closingIntegrator = await reviewed(runner);
+
+    await board.moveCard(cardId("9"), "Backlog");
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    expect(closingIntegrator.signal.aborted).toBe(true);
+    expect(board.card(cardId("9")).state).toBe("Backlog");
+    expect(board.comments.at(-1)).toMatchObject({ cardId: "9", markdown: 'Agent stopped: spec `MEN-9` was moved to "Backlog".' });
+    expect((await reader.readRun("acme/menu/MEN-9/2"))?.run).toMatchObject({ role: "integrator", outcome: "stopped" });
+    expect(integration.calls).not.toContain("close agent/men-9");
+    expect(publisher.calls).toEqual([]);
+  });
+
+  it("stops a closing run when its spec loses the label gate", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    board.add({ ...board.card(cardId("9")), labels: [] });
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    expect(runner.runFor("9").signal.aborted).toBe(true);
+    expect(board.comments.at(-1)).toMatchObject({
+      cardId: "9",
+      markdown: 'Agent stopped: spec `MEN-9` in "In Progress" no longer carries the label gate "agent".',
+    });
+  });
+
+  it("keeps a sub-card's agent running when its spec never carried the label gate, until the spec leaves its claim state", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(
+      [card("9", { state: "Backlog", hasSubCards: true, labels: [] }), subCard("1")],
+      config(),
+      { publisher, integration },
+    );
+    await dispatcher.tick();
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+
+    await dispatcher.tick();
+    expect(runner.runFor("1").signal.aborted).toBe(false);
+
+    await board.moveCard(cardId("9"), "Backlog");
+    await dispatcher.tick();
+    await dispatcher.idle();
+    expect(board.comments.at(-1)).toMatchObject({ cardId: "1", markdown: 'Agent stopped: spec `MEN-9` was moved to "Backlog".' });
+  });
+
+  it("keeps a sub-card's agent running while its spec stays in its claim state", async () => {
+    const { publisher, integration } = publishing();
+    const { runner, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    await dispatcher.tick();
+    await dispatcher.tick();
+
+    expect(runner.runFor("1").signal.aborted).toBe(false);
+  });
+});

@@ -44,7 +44,7 @@ The column a card sits in (`Backlog`, the only one autopilot promotes from, `Rea
 _Avoid_: status, colonne, column.
 
 **Dispatcher**:
-The pull-based reconciler: each tick reads the current state of watched cards, starts agents on `trigger` states, cancels agents whose card left its claim state, and moves cards on success/failure. Level-triggered, so a restart or missed poll heals on the next tick. A dispatcher watches one or more boards; a board is watched by at most one dispatcher.
+The pull-based reconciler: each tick reads the current state of watched cards, starts agents on `trigger` states, cancels agents whose card, or whose card's spec, left its claim state, and moves cards on success/failure. Level-triggered, so a restart or missed poll heals on the next tick. A dispatcher watches one or more boards; a board is watched by at most one dispatcher.
 _Avoid_: worker, service.
 
 **Rule**:
@@ -81,7 +81,7 @@ One agent execution on one card for one agent role, from its start to its run ou
 _Avoid_: session (the harness transcript, only part of a run), job, execution.
 
 **Run outcome**:
-How a run ended: `done` (work published), `blocked` (the agent reports it cannot proceed), `failed` (the agent crashed or publishing failed), `stopped` (cancelled by a card move or a graceful shutdown), or `interrupted` (the dispatcher died under it; recorded at the next start).
+How a run ended: `done` (work published), `blocked` (the agent reports it cannot proceed), `failed` (the agent crashed or publishing failed), `stopped` (cancelled by a move of its card or of its card's spec, or by a graceful shutdown), or `interrupted` (the dispatcher died under it; recorded at the next start).
 _Avoid_: result, status (the agent's own `{status, summary}` report is only one input).
 
 **Repository**:
