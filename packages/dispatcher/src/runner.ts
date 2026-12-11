@@ -50,7 +50,7 @@ export class SandcastleRunner implements AgentRunner {
     return this.options.harnesses[rule.harness]?.sandboxes.includes(target) ?? false;
   }
 
-  async run({ card, rule, target, branch, base, run: sink }: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
+  async run({ card, rule, target, branch, base, run: sink, promptArgs }: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
     const harness = this.options.harnesses[rule.harness];
     if (!harness) throw new Error(`harness "${rule.harness}" is not configured`);
     if (!this.supports(rule, target)) {
@@ -91,6 +91,7 @@ export class SandcastleRunner implements AgentRunner {
             CARD_KEY: card.key,
             CARD_TITLE: card.title,
             CARD_DESCRIPTION: card.description || "(no description)",
+            ...promptArgs,
           },
           output: Output.object({ tag: "result", schema: agentResultSchema, maxRetries: 1 }),
           signal,
