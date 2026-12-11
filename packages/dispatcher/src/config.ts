@@ -94,6 +94,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       label: env.AGENT_LABEL ?? board.defaults.label,
       cloudLabel: env.CLOUD_LABEL ?? "agent:cloud",
       maxConcurrent: positiveInt(env, "MAX_CONCURRENT", 2),
+      doneState: board.defaults.done,
     },
   };
 }

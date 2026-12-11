@@ -64,6 +64,7 @@ describe("GET /api/boards", () => {
           ignored("MEN-4", "no label gate"),
           ignored("MEN-5", "sandbox target not supported by the rule's harness"),
           ignored("MEN-6", "no label gate"),
+          ignored("MEN-7", "open blocker"),
         ],
       }),
     );
@@ -73,6 +74,7 @@ describe("GET /api/boards", () => {
     expect(board.ignored).toEqual([
       { reason: "Driver present", count: 1, cards: [ignored("MEN-3", "Driver present")] },
       { reason: "no label gate", count: 3, cards: [ignored("MEN-2", "no label gate"), ignored("MEN-4", "no label gate"), ignored("MEN-6", "no label gate")] },
+      { reason: "open blocker", count: 1, cards: [ignored("MEN-7", "open blocker")] },
       {
         reason: "sandbox target not supported by the rule's harness",
         count: 1,

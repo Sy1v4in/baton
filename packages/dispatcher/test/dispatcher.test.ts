@@ -37,7 +37,7 @@ const reviewer: Rule = {
 const silent = { info() {}, warn() {}, error() {} };
 
 function card(id: string, overrides: Partial<Card> = {}): Card {
-  return { id: cardId(id), key: `MEN-${id}` as CardKey, title: `Card ${id}`, description: "", state: "Ready", labels: ["agent"], repository: "acme/menu" as Repository, ...overrides };
+  return { id: cardId(id), key: `MEN-${id}` as CardKey, title: `Card ${id}`, description: "", state: "Ready", labels: ["agent"], repository: "acme/menu" as Repository, blockedBy: [], ...overrides };
 }
 
 /** Test ids are plain strings; branded where a card id is expected. */
@@ -46,7 +46,7 @@ function cardId(id: string): CardId {
 }
 
 function config(overrides: Partial<DispatcherConfig> = {}): DispatcherConfig {
-  return { rules: [builder], label: "agent", cloudLabel: "agent:cloud", maxConcurrent: 2, ...overrides };
+  return { rules: [builder], label: "agent", cloudLabel: "agent:cloud", maxConcurrent: 2, doneState: "Done", ...overrides };
 }
 
 function outcome(status: AgentOutcome["status"], summary = "Did the work."): AgentOutcome {
@@ -375,6 +375,37 @@ describe("Dispatcher", () => {
     expect(board.comments.filter((comment) => comment.markdown.startsWith("Agent stopped")).map((comment) => comment.markdown)).toEqual([
       'Agent stopped: card was moved to "In Review".',
     ]);
+  });
+
+  it("ignores a Ready card with a blocker not in the done state, and claims it once the blocker is done", async () => {
+    const blocker = (state: string) => ({ key: "MEN-9" as CardKey, state });
+    const { board, runner, dispatcher } = setup([card("1", { blockedBy: [blocker("Ready")] })]);
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("Ready");
+    expect(runner.runs).toHaveLength(0);
+
+    // On the next poll the blocker is gone: the card is claimed like any other.
+    board.add({ ...board.card(cardId("1")), blockedBy: [] });
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("In Progress");
+    expect(runner.runs).toHaveLength(1);
+  });
+
+  it("ignores a card while any of its blockers is open, and claims it once every blocker reaches the done state", async () => {
+    const blocker = (state: string) => ({ key: "MEN-9" as CardKey, state });
+    const { board, runner, dispatcher } = setup([card("1", { blockedBy: [blocker("In Progress"), blocker("Done")] })]);
+
+    await dispatcher.tick();
+    expect(runner.runs).toHaveLength(0);
+
+    board.add({ ...board.card(cardId("1")), blockedBy: [blocker("Done"), blocker("Done")] });
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("In Progress");
+    expect(runner.runs).toHaveLength(1);
   });
 
   it("leaves a card whose harness cannot run on its sandbox target in its trigger state, never claiming it", async () => {
@@ -929,6 +960,7 @@ describe("Dispatcher status", () => {
         card("2", { labels: [] }),
         card("3", { labels: ["agent", "agent:cloud"] }),
         card("4", { state: "Backlog", labels: [] }),
+        card("5", { blockedBy: [{ key: "MEN-9" as CardKey, state: "Ready" }] }),
       ]),
     });
     runner.targets = ["local"];
@@ -941,12 +973,13 @@ describe("Dispatcher status", () => {
     await dispatcher.tick();
 
     const verdicts = (await reader.readStatus(BOARD_ID))?.verdicts;
-    expect(verdicts).toHaveLength(3);
+    expect(verdicts).toHaveLength(4);
     expect(verdicts).toEqual(
       expect.arrayContaining([
         { repository: "acme/menu", cardKey: "MEN-1", title: "Card 1", verdict: "ignored", reason: "Driver present" },
         { repository: "acme/menu", cardKey: "MEN-2", title: "Card 2", verdict: "ignored", reason: "no label gate" },
         { repository: "acme/menu", cardKey: "MEN-3", title: "Card 3", verdict: "ignored", reason: "sandbox target not supported by the rule's harness" },
+        { repository: "acme/menu", cardKey: "MEN-5", title: "Card 5", verdict: "ignored", reason: "open blocker" },
       ]),
     );
   });

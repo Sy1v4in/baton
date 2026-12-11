@@ -110,6 +110,7 @@ const ignoredReasonSchema = z.enum([
   "Driver present",
   "assignee present",
   "sandbox target not supported by the rule's harness",
+  "open blocker",
 ]);
 export type IgnoredReason = z.infer<typeof ignoredReasonSchema>;
 

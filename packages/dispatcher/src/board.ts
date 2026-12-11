@@ -3,6 +3,9 @@ import type { CardKey, IgnoredReason as VerdictIgnoredReason, Repository } from 
 /** A card as its board's adapter identifies it: an opaque id (a GitHub issue id, a Linear issue id), never read here. */
 export type CardId = string & { readonly __brand: "CardId" };
 
+/** A card that must be `Done` before this card can start, as its board reports it. */
+export type Blocker = { key: CardKey; state: string };
+
 export type Card = {
   id: CardId;
   /** Human-readable key shown on the board, e.g. "MEN-123" or "12". Used to name branches. */
@@ -14,6 +17,8 @@ export type Card = {
   state: string;
   labels: string[];
   url?: string;
+  /** The cards, with their current state, that must be `Done` before this one can start. */
+  blockedBy: Blocker[];
 };
 
 export type CardQuery = {
@@ -30,8 +35,12 @@ export type CardQuery = {
 /**
  * The conditions of the dispatch predicate a board can judge. When several fail, the first one in this order is
  * named: the label gate, then the repository, then the ownership markers, the dispatcher's `Driver` before the assignee.
+ * The dispatcher's own reasons -- the sandbox target and the open blockers -- are judged after it, never here.
  */
-export type IgnoredReason = Exclude<VerdictIgnoredReason, "sandbox target not supported by the rule's harness">;
+export type IgnoredReason = Exclude<
+  VerdictIgnoredReason,
+  "sandbox target not supported by the rule's harness" | "open blocker"
+>;
 
 /** A trigger-state card the dispatcher must not take, and the condition it misses. */
 export type IgnoredCard = Card & { reason: IgnoredReason };

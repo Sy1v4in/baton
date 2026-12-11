@@ -62,6 +62,7 @@ function issueItem(overrides: {
   body?: string | null;
   labels?: string[];
   assignees?: string[];
+  blockedBy?: { id: string; number: number }[];
   repo?: string;
   status?: string | null;
   driver?: string | null;
@@ -73,6 +74,7 @@ function issueItem(overrides: {
     body = "Details",
     labels = ["ready-for-agent"],
     assignees = [],
+    blockedBy = [],
     repo = "Sy1v4in/psst",
     status = "Ready",
     driver = null,
@@ -91,6 +93,7 @@ function issueItem(overrides: {
           labels: { nodes: labels.map((name) => ({ name })) },
           assignees: { nodes: assignees.map((login) => ({ login })) },
           repository: { nameWithOwner: repo },
+          blockedBy: { nodes: blockedBy },
         };
   return {
     id: `item-${number}`,
@@ -314,6 +317,27 @@ describe("GitHubBoard", () => {
       fieldId: "PVTF_lAHOAArp6s4Bu-oxzhtAyes",
       text: "sonnet",
     });
+  });
+
+  it("reports a card's blockers with the state its book of issues holds on the project", async () => {
+    const { board } = fakeGitHub({
+      ProjectFields: [projectFields],
+      ListItems: [
+        itemsPage([
+          // Issue 2 blocks issue 7; both are items on the project, each in its own state.
+          issueItem({ number: 7, blockedBy: [{ id: "issue-2", number: 2 }] }),
+          issueItem({ number: 2, status: "Ready" }),
+          // A blocker the project does not hold (issue not on the board) is reported without a state.
+          issueItem({ number: 8, blockedBy: [{ id: "issue-99", number: 99 }] }),
+        ]),
+      ],
+    });
+
+    const { cards } = await board.listCards({ triggerStates: ["Ready"], claimStates: [], label: "ready-for-agent" });
+
+    expect(cards.find((card) => card.key === "7")?.blockedBy).toEqual([{ key: "2", state: "Ready" }]);
+    expect(cards.find((card) => card.key === "8")?.blockedBy).toEqual([{ key: "99", state: "" }]);
+    expect(cards.find((card) => card.key === "2")?.blockedBy).toEqual([]);
   });
 
   it("surfaces GraphQL errors", async () => {

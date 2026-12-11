@@ -18,7 +18,7 @@ function rule(overrides: Partial<Rule> = {}): Rule {
 }
 
 function config(rules: Rule[], maxConcurrent = 1): DispatcherConfig {
-  return { rules, label: "agent", cloudLabel: "agent:cloud", maxConcurrent };
+  return { rules, label: "agent", cloudLabel: "agent:cloud", maxConcurrent, doneState: "Done" };
 }
 
 describe("validateConfig", () => {
@@ -47,6 +47,10 @@ describe("validateConfig", () => {
   it("rejects two rules sharing a trigger or a claim state", () => {
     const twin = rule({ role: "twin" });
     expect(() => validateConfig(config([rule(), twin]), STATES)).toThrow(/trigger state "Ready" is used by several rules[\s\S]*claim state "In Progress"/);
+  });
+
+  it("rejects a board whose done state is missing", () => {
+    expect(() => validateConfig({ ...config([rule()]), doneState: "Shipped" }, STATES)).toThrow('the board has no done state "Shipped"');
   });
 
   it("reports every problem at once", () => {
