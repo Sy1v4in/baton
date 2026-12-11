@@ -1,6 +1,6 @@
 # Spec: the dispatcher owns a spec's task graph
 
-Status: in-progress (grilled with the user; vocabulary in `CONTEXT.md`, decision in `docs/adr/0009-the-dispatcher-owns-the-spec-task-graph.md`). Amended after the branch review: a sub-card lands in one of two modes, and only a delegated spec is the dispatcher's.
+Status: accepted (grilled with the user; vocabulary in `CONTEXT.md`, decision in `docs/adr/0009-the-dispatcher-owns-the-spec-task-graph.md`). Amended after the branch review: a sub-card lands in one of two modes, and only a delegated spec is the dispatcher's.
 
 ## Problem Statement
 
