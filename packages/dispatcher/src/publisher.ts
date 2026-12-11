@@ -2,6 +2,7 @@ import type { Card } from "./board.ts";
 import type { AgentOutcome, Publisher } from "./dispatcher.ts";
 import { graphqlRequest } from "./github/graphql.ts";
 import { type GitRunner, gitRunner, originRemote } from "./git.ts";
+import { type Sleep, sleepFor, withRetries } from "./retries.ts";
 
 const REPO_INFO = `
   query RepoInfo($owner: String!, $name: String!) {
@@ -31,7 +32,7 @@ export type GitHubPublisherOptions = {
   fetch?: typeof fetch;
   runGit?: (args: string[]) => Promise<string>;
   attempts?: number;
-  sleep?: (ms: number) => Promise<void>;
+  sleep?: Sleep;
 };
 
 /**
@@ -47,7 +48,7 @@ export class GitHubPublisher implements Publisher {
   private readonly fetch: typeof fetch;
   private readonly runGit: (args: string[]) => Promise<string>;
   private readonly attempts: number;
-  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly sleep: Sleep;
   private repoInfoPromise?: Promise<{ id: string; defaultBranchName: string }>;
 
   constructor(options: GitHubPublisherOptions) {
@@ -58,7 +59,7 @@ export class GitHubPublisher implements Publisher {
     this.fetch = options.fetch ?? globalThis.fetch;
     this.runGit = options.runGit ?? gitRunner(options.repoPath);
     this.attempts = options.attempts ?? 3;
-    this.sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.sleep = options.sleep ?? sleepFor;
   }
 
   async publish(card: Card, outcome: AgentOutcome): Promise<{ url: string }> {
@@ -136,21 +137,4 @@ export async function openPublishing(options: PublishingOptions): Promise<Publis
     runGit,
   });
   return { publisher, description: `Publishing pull requests on ${repository}` };
-}
-
-async function withRetries<T>(fn: () => Promise<T>, attempts: number, sleep: (ms: number) => Promise<void>): Promise<T> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    try {
-      return await fn();
-    } catch (error) {
-      lastError = error;
-      if (attempt < attempts - 1) await sleep(backoffMs(attempt));
-    }
-  }
-  throw lastError;
-}
-
-function backoffMs(attempt: number): number {
-  return Math.min(500 * 2 ** attempt, 10_000);
 }

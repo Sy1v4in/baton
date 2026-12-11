@@ -7,7 +7,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Card, CardId, CardListing, CardQuery } from "../src/board.ts";
 import { InMemoryBoard } from "../src/boards/memory.ts";
 import type { BaseRef } from "../src/base.ts";
-import { type AgentJob, type AgentOutcome, type AgentRunner, type Logger, type Publisher, Dispatcher } from "../src/dispatcher.ts";
+import {
+  type AgentJob,
+  type AgentOutcome,
+  type AgentRunner,
+  type IntegrationBranches,
+  type Landing,
+  type Logger,
+  type Publisher,
+  Dispatcher,
+} from "../src/dispatcher.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "../src/rules.ts";
 
 const STATES = ["Backlog", "Ready", "In Progress", "In Review", "Reviewing", "Blocked", "Done"];
@@ -113,6 +122,31 @@ class FakePublisher implements Publisher {
   }
 }
 
+/** The integration branch seam, recording every call in order and landing as told. */
+class FakeIntegration implements IntegrationBranches {
+  readonly calls: string[] = [];
+  /** What the next landings return, in order; then every landing lands with one commit. */
+  landings: (Landing | Error)[] = [];
+  ensureFailure?: Error;
+
+  async ensure(name: string): Promise<void> {
+    if (this.ensureFailure) throw this.ensureFailure;
+    this.calls.push(`ensure ${name}`);
+  }
+
+  async refresh(name: string): Promise<string> {
+    this.calls.push(`refresh ${name}`);
+    return `origin/${name}`;
+  }
+
+  async land(name: string, branch: string): Promise<Landing> {
+    this.calls.push(`land ${branch} on ${name}`);
+    const next = this.landings.shift() ?? { status: "landed", commits: ["fedcba9876543210"] };
+    if (next instanceof Error) throw next;
+    return next;
+  }
+}
+
 /** A board that records its ownership markers, as the GitHub adapter does. */
 class ClaimBoard extends InMemoryBoard {
   readonly claims: { cardId: string; driver: string }[] = [];
@@ -151,6 +185,7 @@ function recordsDir(): string {
 
 type SetupOptions<B extends InMemoryBoard> = {
   publisher?: Publisher;
+  integration?: IntegrationBranches;
   dashboardUrl?: string;
   /** A board subclass seeded by the test; `cards` is ignored when it is given. */
   board?: B;
@@ -176,6 +211,7 @@ function setup<B extends InMemoryBoard = InMemoryBoard>(cards: Card[], dispatche
     pollIntervalMs: POLL_INTERVAL_MS,
     dashboardUrl: options.dashboardUrl,
     publisher: options.publisher,
+    integration: options.integration,
     log: options.log ?? silent,
   });
   return { board, base, runner, dispatcher, reader: new RecordsReader({ dir }) };
@@ -536,7 +572,7 @@ describe("Spec structure", () => {
     const { board, runner, dispatcher } = setup(
       [card("1", { hasSubCards: true, labels: ["agent", "autopilot"] })],
       config(),
-      { publisher: new FakePublisher() },
+      publishing(),
     );
 
     await dispatcher.tick();
@@ -551,7 +587,7 @@ describe("Spec structure", () => {
   it("claims a spec without writing ownership markers", async () => {
     const { board, runner, dispatcher } = setup([], config(), {
       board: new ClaimBoard(STATES, [card("1", { hasSubCards: true, labels: ["agent", "autopilot"] })]),
-      publisher: new FakePublisher(),
+      ...publishing(),
     });
 
     await dispatcher.tick();
@@ -591,7 +627,7 @@ describe("Spec structure", () => {
         }),
       ],
       config(),
-      { publisher: new FakePublisher() },
+      publishing(),
     );
 
     await dispatcher.tick();
@@ -624,11 +660,11 @@ describe("Spec structure", () => {
     );
   });
 
-  it("builds a standalone sub-card of a publishing repository as usual", async () => {
+  it("builds a sub-card alongside a standalone card on a publishing repository", async () => {
     const { board, runner, dispatcher } = setup(
       [card("1", { parent: { id: cardId("9"), key: "MEN-9" as CardKey, state: "In Progress" } }), card("2")],
       config(),
-      { publisher: new FakePublisher() },
+      publishing(),
     );
 
     await dispatcher.tick();
@@ -688,7 +724,7 @@ describe("Dispatcher records", () => {
   });
 
   it("closes a published run as done with its branch, commits, pull request and summary", async () => {
-    const { runner, reader, dispatcher } = setup([card("1")], config(), { publisher: new FakePublisher() });
+    const { runner, reader, dispatcher } = setup([card("1")], config(), publishing());
     await dispatcher.tick();
 
     runner.runFor("1").finish({ status: "done", summary: "Added the endpoint.", branch: "spec/orders", commits: ["abc123"] });
@@ -838,7 +874,7 @@ describe("Dispatcher records", () => {
   }
 
   it("records the dispatcher's events of a published run in order", async () => {
-    const { runner, reader, dispatcher } = setup([card("1")], config(), { publisher: new FakePublisher() });
+    const { runner, reader, dispatcher } = setup([card("1")], config(), publishing());
     await dispatcher.tick();
 
     runner.runFor("1").finish(outcome("done"));
@@ -900,7 +936,7 @@ describe("Dispatcher records", () => {
   });
 
   it("mixes the agent's events with the dispatcher's, in the order they happened", async () => {
-    const { runner, reader, dispatcher } = setup([card("1")], config(), { publisher: new FakePublisher() });
+    const { runner, reader, dispatcher } = setup([card("1")], config(), publishing());
     await dispatcher.tick();
     const { job } = runner.runFor("1");
 
@@ -1366,5 +1402,209 @@ describe("Startup sweep", () => {
 
     expect(withoutUrl.board.comments.at(-1)?.markdown).toBe(STALE_CLAIM);
     expect(withoutRun.board.comments.at(-1)?.markdown).toBe(STALE_CLAIM);
+  });
+});
+
+/** A publishing repository: it opens pull requests and holds integration branches. */
+function publishing() {
+  return { publisher: new FakePublisher(), integration: new FakeIntegration() };
+}
+
+/** Spec MEN-9 in `state`, and its sub-cards as given. */
+function specWith(state: string, ...subCards: Card[]): Card[] {
+  return [card("9", { state, hasSubCards: true }), ...subCards];
+}
+
+function subCard(id: string, overrides: Partial<Card> = {}): Card {
+  return card(id, { parent: { id: cardId("9"), key: "MEN-9" as CardKey, state: "Backlog" }, ...overrides });
+}
+
+describe("Sub-card on its spec's integration branch", () => {
+  it("moves the spec to its claim state when a sub-card is claimed, without ownership markers", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup([], config(), {
+      board: new ClaimBoard(STATES, specWith("Backlog", subCard("1"))),
+      publisher,
+      integration,
+    });
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(board.card(cardId("1")).state).toBe("In Progress");
+    expect(board.claims.map((claim) => claim.cardId)).toEqual(["1"]);
+    expect(board.comments.filter((comment) => comment.cardId === "9").map((comment) => comment.markdown)).toEqual([
+      "**Spec started:** `MEN-9` -> `In Progress`\nThis card has sub-cards and is never built as a unit; its sub-cards carry the work.",
+    ]);
+    expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1"]);
+  });
+
+  it("leaves a spec already in its claim state where it is", async () => {
+    const { publisher, integration } = publishing();
+    const { board, dispatcher } = setup(specWith("In Progress", subCard("1", { parent: { id: cardId("9"), key: "MEN-9" as CardKey, state: "In Progress" } })), config(), {
+      publisher,
+      integration,
+    });
+    const move = vi.spyOn(board, "moveCard");
+
+    await dispatcher.tick();
+
+    expect(move.mock.calls.map(([id]) => id)).toEqual(["1"]);
+    expect(board.comments.filter((comment) => comment.cardId === "9")).toEqual([]);
+  });
+
+  it("forks a sub-card's branch from its spec's integration branch, ensured and fetched first", async () => {
+    const { publisher, integration } = publishing();
+    const { base, runner, reader, dispatcher } = setup(specWith("Backlog", subCard("1", { key: "MEN-12" as CardKey })), config(), { publisher, integration });
+
+    await dispatcher.tick();
+
+    expect(runner.runFor("1").job).toMatchObject({ branch: "agent/men-12", base: "origin/agent/men-9" });
+    expect(runner.runFor("1").refreshesBefore).toBe(1);
+    expect(base.refreshes).toBe(1);
+    expect(integration.calls).toEqual(["ensure agent/men-9", "refresh agent/men-9"]);
+    expect((await reader.readRun("acme/menu/MEN-12/1"))?.run.branch).toBe("agent/men-12");
+  });
+
+  it("lands a done sub-card on the integration branch and moves it to Done, naming the branch and the commits, without a pull request", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, reader, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+    integration.landings = [{ status: "landed", commits: ["aaaaaaaaa111", "bbbbbbbbb222"] }];
+
+    runner.runFor("1").finish(outcome("done", "Added the endpoint."));
+    await dispatcher.idle();
+
+    expect(integration.calls.at(-1)).toBe("land agent/men-1 on agent/men-9");
+    expect(publisher.calls).toEqual([]);
+    expect(board.card(cardId("1")).state).toBe("Done");
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(board.comments.at(-1)).toEqual({
+      cardId: "1",
+      author: "builder",
+      markdown: [
+        "**Status:** done",
+        "**Branch:** `agent/men-1`",
+        "**Integrated into:** `agent/men-9`",
+        "**Commits:** `aaaaaaaaa`, `bbbbbbbbb`",
+        "",
+        "Added the endpoint.",
+      ].join("\n"),
+    });
+    expect((await reader.readRun("acme/menu/MEN-1/1"))?.run).toMatchObject({ outcome: "done", commits: ["aaaaaaaaa111", "bbbbbbbbb222"] });
+  });
+
+  it("starts the next sub-card once the one blocking it landed, on the integration branch fetched after the landing", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(
+      specWith("Backlog", subCard("1"), subCard("2", { blockedBy: [{ key: "MEN-1" as CardKey, state: "Ready" }] })),
+      config(),
+      { publisher, integration },
+    );
+    await dispatcher.tick();
+    expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1"]);
+
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+    board.add({ ...board.card(cardId("2")), blockedBy: [{ key: "MEN-1" as CardKey, state: board.card(cardId("1")).state }] });
+    await dispatcher.tick();
+
+    expect(runner.runFor("2").job.base).toBe("origin/agent/men-9");
+    expect(integration.calls.slice(integration.calls.indexOf("land agent/men-1 on agent/men-9"))).toEqual([
+      "land agent/men-1 on agent/men-9",
+      "ensure agent/men-9",
+      "refresh agent/men-9",
+    ]);
+  });
+
+  it("moves a sub-card whose rebase conflicts to Blocked, naming the files, and leaves the spec in progress", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, reader, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+    integration.landings = [{ status: "conflict", files: ["src/orders.ts", "src/menu.ts"] }];
+
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(board.card(cardId("1")).state).toBe("Blocked");
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(board.comments.at(-1)?.markdown).toBe(
+      "Integration failed: rebasing `agent/men-1` onto `agent/men-9` conflicts in `src/orders.ts`, `src/menu.ts`. The work is on `agent/men-1`.",
+    );
+    expect((await reader.readRun("acme/menu/MEN-1/1"))?.run).toMatchObject({ outcome: "failed" });
+    await dispatcher.tick();
+    expect(runner.runs).toHaveLength(1);
+  });
+
+  it("moves a sub-card whose landing fails to Blocked with the reason, and leaves the spec in progress", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+    integration.landings = [new Error("fatal: unable to access the remote: Connection refused")];
+
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(board.card(cardId("1")).state).toBe("Blocked");
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(board.comments.at(-1)?.markdown).toBe(
+      "Integration failed: fatal: unable to access the remote: Connection refused. The work is on `agent/men-1`.",
+    );
+  });
+
+  it("lands nothing for a sub-card its builder reports blocked", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    runner.runFor("1").finish(outcome("blocked", "Missing the menu API."));
+    await dispatcher.idle();
+
+    expect(integration.calls).not.toContain("land agent/men-1 on agent/men-9");
+    expect(board.card(cardId("1")).state).toBe("Blocked");
+  });
+
+  it("leaves a sub-card in Ready while its integration branch cannot be ensured, claiming neither it nor its spec", async () => {
+    const { publisher, integration } = publishing();
+    integration.ensureFailure = new Error("could not reach origin");
+    const { board, runner, reader, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("Ready");
+    expect(board.card(cardId("9")).state).toBe("Backlog");
+    expect(runner.runs).toHaveLength(0);
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toContainEqual({
+      repository: "acme/menu",
+      cardKey: "MEN-1",
+      title: "Card 1",
+      verdict: "waiting",
+      reason: "base fetch failing",
+    });
+  });
+
+  it("still publishes a standalone card's pull request and moves it to In review, never touching an integration branch", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup([card("1")], config(), { publisher, integration });
+    await dispatcher.tick();
+
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(runner.runFor("1").job).toMatchObject({ branch: "agent/men-1", base: "origin/main" });
+    expect(integration.calls).toEqual([]);
+    expect(publisher.calls).toHaveLength(1);
+    expect(board.card(cardId("1")).state).toBe("In Review");
+  });
+
+  it("claims a spec once when several of its sub-cards are claimed in the same tick", async () => {
+    const { board, runner, dispatcher } = setup(specWith("Backlog", subCard("1"), subCard("2")), config(), publishing());
+    const move = vi.spyOn(board, "moveCard");
+
+    await dispatcher.tick();
+
+    expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1", "2"]);
+    expect(move.mock.calls.filter(([id]) => id === "9")).toEqual([["9", "In Progress"]]);
+    expect(board.comments.filter((comment) => comment.cardId === "9")).toHaveLength(1);
   });
 });

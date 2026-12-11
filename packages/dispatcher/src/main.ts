@@ -5,6 +5,7 @@ import { RecordsWriter } from "@baton/dispatcher-records";
 import { remoteBase } from "./base.ts";
 import { loadConfig } from "./config.ts";
 import { Dispatcher } from "./dispatcher.ts";
+import { integrationBranches } from "./integration.ts";
 import { networkFailure } from "./network.ts";
 import { openPublishing } from "./publisher.ts";
 import { validateConfig } from "./rules.ts";
@@ -19,6 +20,8 @@ const publishing = await openPublishing({
   cardReference: config.board.cardReference,
 });
 const base = remoteBase(config.repoPath, config.baseBranch);
+// Sub-cards integrate on the same remote their spec's pull request is opened on: no publishing, no integration branch.
+const integration = publishing.publisher ? integrationBranches({ repoPath: config.repoPath, base: base.ref }) : undefined;
 
 const runner = new SandcastleRunner({
   repoPath: config.repoPath,
@@ -33,6 +36,7 @@ const dispatcher = new Dispatcher(board, runner, config.dispatcher, {
   pollIntervalMs: config.pollIntervalMs,
   dashboardUrl: config.dashboardUrl,
   publisher: publishing.publisher,
+  integration,
 });
 
 // Before anything reaches the board or the remote: a second dispatcher on this host stops here (ADR 0007).
