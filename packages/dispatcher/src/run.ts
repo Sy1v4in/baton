@@ -140,8 +140,6 @@ export function runDecider({ flow, rule, doneState, branch, integrationBranch = 
       ? stoppedEnding(`Agent stopped: ${describe(cause)}`)
       : failedEnding(`${whoRuns(state.stage)} failed: ${describe(cause)}`, '"Agent failed"');
     const summary = ending.closing.summary ?? "";
-    // An integrator's stop or crash reaches the timeline only through its comment.
-    if (state.stage === "integrator") return [{ type: "RunEnded", ending }];
     return [aborted ? { type: "AgentStopped", summary } : { type: "AgentFailed", summary }, { type: "RunEnded", ending }];
   }
 

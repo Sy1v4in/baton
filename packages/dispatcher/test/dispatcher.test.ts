@@ -1664,6 +1664,37 @@ describe("Sub-card on its spec's integration branch", () => {
     expect(board.comments.at(-1)?.markdown).toBe("Integrator failed: out of memory");
   });
 
+  it("records an integrator's crash on its run's timeline, like any agent's", async () => {
+    const { publisher, integration } = publishing();
+    const { runner, reader, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+    integration.landings = [{ status: "conflict", files: ["src/orders.ts"] }];
+
+    runner.runFor("1").finish(outcome("done"));
+    await vi.waitFor(() => expect(runner.runs).toHaveLength(2));
+    runner.runs[1]!.crash(new Error("out of memory"));
+    await dispatcher.idle();
+
+    const timeline = (await reader.readRun("acme/menu/MEN-1/2"))?.timeline ?? [];
+    expect(timeline).toContainEqual(expect.objectContaining({ source: "dispatcher", kind: "outcome", text: "Integrator failed: out of memory" }));
+  });
+
+  it("records an integrator's stop on its run's timeline, like any agent's", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, reader, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+    integration.landings = [{ status: "conflict", files: ["src/orders.ts"] }];
+
+    runner.runFor("1").finish(outcome("done"));
+    await vi.waitFor(() => expect(runner.runs).toHaveLength(2));
+    await board.moveCard(cardId("1"), "Backlog");
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    const timeline = (await reader.readRun("acme/menu/MEN-1/2"))?.timeline ?? [];
+    expect(timeline).toContainEqual(expect.objectContaining({ source: "dispatcher", kind: "cancel", text: 'Agent stopped: card was moved to "Backlog"' }));
+  });
+
   it("records each integrator as its own run of the sub-card, with the integrator role", async () => {
     const { publisher, integration } = publishing();
     const { reader, runner, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
