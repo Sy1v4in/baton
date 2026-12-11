@@ -19,7 +19,6 @@ import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
 import {
   type BaseFetch,
   type Decider,
-  hasOpenBlocker,
   type StartFailure,
   type TickCommand,
   type TickEvent,
@@ -204,6 +203,7 @@ export class Dispatcher {
     this.decider = tickDecider({
       rules: config.rules,
       doneState: config.doneState,
+      backlogState: config.backlogState,
       publishes: this.publisher !== undefined && this.integration !== undefined,
       supports: (rule, target) => runner.supports(rule, target),
     });
@@ -262,14 +262,7 @@ export class Dispatcher {
           if (event.cause !== undefined) this.log.error(`${event.card.key}: ${describe(event.cause)}`);
           break;
         case "ClaimFoundStale":
-          try {
-            await this.staleClaim(event.card, event.rule);
-          } catch (error) {
-            this.log.error(`${event.card.key}: ${describe(error)}`);
-          }
-          break;
-        case "SpecReconciliationDue":
-          next = await this.reconcile(event);
+          await this.guarded(event.card, () => this.staleClaim(event.card, event.rule));
           break;
         case "SpecClaimRequested":
           next = await this.claimSpecFromTrigger(event);
@@ -277,9 +270,54 @@ export class Dispatcher {
         case "RunRequested":
           next = await this.requestRun(event);
           break;
+        case "SpecReconciliationDue":
+          next = await this.guarded(event.card, async () => ({
+            type: "ReportSubCards",
+            card: event.card,
+            rule: event.rule,
+            subCards: await this.board.subCards(event.card.id),
+          }));
+          break;
+        case "SubCardPromotionRequested":
+          await this.promote(event.subCard, event.trigger);
+          break;
+        case "SubCardsMissing":
+          this.log.warn(`${event.card.key}: the board lists no sub-card for this spec, leaving it in "${event.card.state}"`);
+          break;
+        case "DeliveryCheckRequested":
+          next = await this.checkDelivery(event);
+          break;
+        case "LatestRunCheckRequested":
+          next = await this.guarded(event.card, async () => ({
+            type: "ReportLatestRun",
+            card: event.card,
+            rule: event.rule,
+            latestOutcome: (await this.records.latestRun(event.card.repository, event.card.key))?.outcome,
+            claimedHere: this.specsClaimedHere.has(event.card.id),
+            freeSlots: this.config.maxConcurrent - this.running.size,
+          }));
+          break;
+        case "SpecFinishRequested":
+          await this.guarded(event.card, () => this.finishSpec(event.card, event.rule));
+          break;
+        case "ClosingRequested": {
+          const { integration } = this;
+          if (integration) await this.guarded(event.card, () => this.startClosing(event.card, event.rule, integration));
+          break;
+        }
       }
     }
     return next;
+  }
+
+  /** Runs one step of a card, logging its failure: the card is left where it is, and the next tick tries again. */
+  private async guarded<T>(card: Card, step: () => Promise<T>): Promise<T | undefined> {
+    try {
+      return await step();
+    } catch (error) {
+      this.log.error(`${card.key}: ${describe(error)}`);
+      return undefined;
+    }
   }
 
   /** Fetches the base the first time this tick needs it; once fetched, or failed, a tick never fetches it again. */
@@ -293,18 +331,25 @@ export class Dispatcher {
     }
   }
 
-  private async reconcile({ card, rule, baseFetch }: Extract<TickEvent, { type: "SpecReconciliationDue" }>): Promise<TickCommand> {
-    let fetched = baseFetch;
-    const refreshBase = async () => {
-      fetched = await this.fetchBase(fetched);
-      if (fetched.status === "failed") throw fetched.error;
-    };
-    try {
-      await this.reconcileSpec(card, rule, refreshBase);
-    } catch (error) {
-      this.log.error(`${card.key}: ${describe(error)}`);
+  /** Tells whether a finished spec's integration branch holds commits the base does not, both fetched this tick. */
+  private async checkDelivery({ card, rule, baseFetch }: Extract<TickEvent, { type: "DeliveryCheckRequested" }>): Promise<TickCommand> {
+    const fetched = await this.fetchBase(baseFetch);
+    const report = (undelivered?: boolean): TickCommand => ({ type: "ReportDelivery", card, rule, baseFetch: fetched, undelivered });
+    if (fetched.status === "failed") {
+      this.log.error(`${card.key}: ${describe(fetched.error)}`);
+      return report();
     }
-    return { type: "ReportSpecReconciled", card, baseFetch: fetched };
+    return report(await this.guarded(card, async () => this.integration?.undelivered(integrationBranchOf(card))));
+  }
+
+  /** Moves a sub-card autopilot promotes; one the board refuses to move does not hold back the others. */
+  private async promote(subCard: Card, trigger: string): Promise<void> {
+    try {
+      await this.board.moveCard(subCard.id, trigger);
+      this.log.info(`${subCard.key}: autopilot "${this.config.backlogState}" -> "${trigger}"`);
+    } catch (error) {
+      this.log.error(`${subCard.key}: could not promote the sub-card: ${describe(error)}`);
+    }
   }
 
   private async claimSpecFromTrigger({ card, rule }: Extract<TickEvent, { type: "SpecClaimRequested" }>): Promise<TickCommand> {
@@ -466,46 +511,6 @@ export class Dispatcher {
     this.log.info(`${card.key}: spec -> "${rule.claim}" (no builder)`);
   }
 
-  /**
-   * Reconciles a spec in its claim state, once per tick. While it carries autopilot its frontier is promoted, and
-   * removing the label only stops the promotion: running sub-cards finish. While any sub-card is not done the spec
-   * stays live, never a stale claim. Once every sub-card is done, what the spec still has to deliver decides how it
-   * ends, not its mode, which may have changed along the way. With nothing to deliver (every slice reached the base
-   * through its own pull request, or the repository does not publish) it moves to the done state. With undelivered
-   * work, closing starts unless the spec's latest closing run was interrupted: a restart never resumes closing on its
-   * own, so the spec is a stale claim, moved to Blocked (ADR 0002). Once this process has claimed the spec again, that
-   * interrupted run predates the human's move and closing restarts. A closing run already alive was skipped by the
-   * tick's running-cards check.
-   */
-  private async reconcileSpec(card: Card, rule: Rule, refreshBase: () => Promise<void>): Promise<void> {
-    const subCards = await this.board.subCards(card.id);
-    if (card.autopilot) await this.promoteFrontier(subCards, rule.trigger);
-    if (subCards.length === 0) {
-      // The board said the card has sub-cards, then read none: an empty read must never finish the spec.
-      this.log.warn(`${card.key}: the board lists no sub-card for this spec, leaving it in "${card.state}"`);
-      return;
-    }
-    if (subCards.some((sub) => sub.state !== this.config.doneState)) return;
-    const integration = this.publisher ? this.integration : undefined;
-    if (!integration || !(await this.holdsUndelivered(card, integration, refreshBase))) {
-      await this.finishSpec(card, rule);
-      return;
-    }
-    const latest = await this.records.latestRun(card.repository, card.key);
-    if (latest?.outcome === "interrupted" && !this.specsClaimedHere.has(card.id)) {
-      await this.staleClaim(card, rule);
-      return;
-    }
-    if (this.running.size >= this.config.maxConcurrent) return; // waits for a slot like any run
-    await this.startClosing(card, rule, integration);
-  }
-
-  /** Whether the spec's integration branch holds commits the base does not, both fetched this tick. */
-  private async holdsUndelivered(card: Card, integration: IntegrationBranches, refreshBase: () => Promise<void>): Promise<boolean> {
-    await refreshBase();
-    return integration.undelivered(integrationBranchOf(card));
-  }
-
   /** Moves a spec with nothing left to deliver to the done state and says why: no closing run, no pull request. */
   private async finishSpec(card: Card, rule: Rule): Promise<void> {
     const { doneState } = this.config;
@@ -517,27 +522,6 @@ export class Dispatcher {
       this.log.warn(`${card.key}: could not announce the spec is done: ${describe(error)}`);
     }
     this.log.info(`${card.key}: spec -> "${doneState}" (nothing left to deliver)`);
-  }
-
-  /**
-   * Autopilot chains a spec: every delegated sub-card that waits in the backlog state, has no open
-   * blocker and is not a nested spec is moved to the spec rule's trigger state, where the usual path picks it up on a later
-   * tick, within the slots. Any other sub-card is never touched: a `Blocked`, `In review` or `Done` one is never re-run,
-   * one that is not delegated is left to humans. One sub-card the board refuses to move does not hold back the others.
-   */
-  private async promoteFrontier(subCards: Card[], trigger: string): Promise<void> {
-    const { backlogState } = this.config;
-    const frontier = subCards.filter(
-      (sub) => sub.state === backlogState && sub.delegated && !hasOpenBlocker(sub, this.config.doneState) && !sub.hasSubCards,
-    );
-    for (const sub of frontier) {
-      try {
-        await this.board.moveCard(sub.id, trigger);
-        this.log.info(`${sub.key}: autopilot "${backlogState}" -> "${trigger}"`);
-      } catch (error) {
-        this.log.error(`${sub.key}: could not promote the sub-card: ${describe(error)}`);
-      }
-    }
   }
 
   /**
