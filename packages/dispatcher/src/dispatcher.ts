@@ -136,8 +136,8 @@ type RunningJob = Omit<AgentJob, "run"> & {
   controller: AbortController;
   /** Set once the run is over, so the dispatcher's own state changes are not mistaken for a human move. */
   finishing: boolean;
-  /** Set once a sub-card's spec was seen in its claim state with the label gate: only then can it lose the gate. */
-  specCarriedLabelGate?: boolean;
+  /** Set once a sub-card's spec was seen delegated in its claim state: only then can it stop being delegated. */
+  specSeenDelegated?: boolean;
   done: Promise<void>;
   /** The run's records; absent when they could not be opened, which never stops the agent. */
   run?: RunHandle;
@@ -201,7 +201,6 @@ export class Dispatcher {
       listing = await this.board.listCards({
         triggerStates: this.triggerStates,
         claimStates: this.claimStates,
-        label: this.config.label,
         running: this.runningCardsAndTheirSpecs(),
       });
     } catch (error) {
@@ -258,7 +257,7 @@ export class Dispatcher {
           ignored.push(verdictOn(card, "ignored", { reason: NESTED_SPEC }));
           continue;
         }
-        if (card.hasSubCards && !card.labels.includes(this.config.autopilotLabel)) {
+        if (card.hasSubCards && !card.autopilot) {
           ignored.push(verdictOn(card, "ignored", { reason: SPEC_WITHOUT_AUTOPILOT }));
           continue;
         }
@@ -276,7 +275,7 @@ export class Dispatcher {
           }
           continue;
         }
-        const target: SandboxTarget = card.labels.includes(this.config.cloudLabel) ? "cloud" : "local";
+        const { target } = card;
         // Checked before the claim: a run that cannot start must leave the card where the human can fix it.
         if (!this.runner.supports(rule, target)) {
           ignored.push(verdictOn(card, "ignored", { reason: UNSUPPORTED_TARGET }));
@@ -404,8 +403,9 @@ export class Dispatcher {
 
   /**
    * Stops every agent whose card no longer qualifies in its claim state, saying why: where the card went (and why the
-   * board ignores it there), or the label gate it lost. A sub-card's agent also stops when its spec leaves that claim
-   * state, or loses the label gate there: the sub-card is left in place, and the next tick turns it into a stale claim.
+   * board ignores it there), or that it is no longer delegated. A sub-card's agent also stops when its spec leaves that
+   * claim state, or stops being delegated there: the sub-card is left in place, and the next tick turns it into a stale
+   * claim.
    */
   private cancelMovedCards({ cards, ignored, departed }: CardListing): void {
     const qualifying = new Map<string, Card | IgnoredCard>([...cards, ...ignored].map((card) => [card.id, card]));
@@ -421,12 +421,12 @@ export class Dispatcher {
       const spec = job.card.parent;
       if (spec === undefined) continue;
       if (qualifying.get(spec.id)?.state === job.rule.claim) {
-        job.specCarriedLabelGate = true;
+        job.specSeenDelegated = true;
         continue;
       }
-      // A sub-card's claim moves its spec to the claim state whatever its labels: a spec that never carried the label
-      // gate there cannot lose it, and only leaving the claim state stops its sub-cards.
-      if (asListed(spec.id)?.state === job.rule.claim && !job.specCarriedLabelGate) continue;
+      // A sub-card's claim moves its spec to the claim state, delegated or not: a spec never seen delegated there
+      // cannot stop being delegated, and only leaving the claim state stops its sub-cards.
+      if (asListed(spec.id)?.state === job.rule.claim && !job.specSeenDelegated) continue;
       job.controller.abort(new Error(this.whyStopped(asListed(spec.id), job.rule, specLabel(spec))));
     }
   }
@@ -441,7 +441,7 @@ export class Dispatcher {
       const why = "reason" in card ? ` (ignored: ${card.reason})` : "";
       return `${subject} was moved to "${card.state}"${why}`;
     }
-    if (!this.carriesLabelGate(card)) return `${subject} in "${card.state}" no longer carries the label gate "${this.config.label}"`;
+    if (!card.delegated) return `${subject} in "${card.state}" no longer carries the label gate`;
     return `${subject} in "${card.state}" no longer qualifies for the dispatcher`;
   }
 
@@ -472,7 +472,7 @@ export class Dispatcher {
    */
   private async reconcileSpec(card: Card, rule: Rule): Promise<void> {
     const subCards = await this.board.subCards(card.id);
-    if (card.labels.includes(this.config.autopilotLabel)) await this.promoteFrontier(subCards, rule.trigger);
+    if (card.autopilot) await this.promoteFrontier(subCards, rule.trigger);
     if (subCards.some((sub) => sub.state !== this.config.doneState)) return;
     const latest = await this.records.latestRun(card.repository, card.key);
     if (latest?.outcome === "interrupted" && !this.specsClaimedHere.has(card.id)) {
@@ -485,15 +485,15 @@ export class Dispatcher {
   }
 
   /**
-   * Autopilot chains a spec: every sub-card that waits in the backlog state, carries the label gate, has no open
+   * Autopilot chains a spec: every delegated sub-card that waits in the backlog state, has no open
    * blocker and is not a nested spec is moved to the spec rule's trigger state, where the usual path picks it up on a later
    * tick, within the slots. Any other sub-card is never touched: a `Blocked`, `In review` or `Done` one is never re-run,
-   * one without the label gate is left to humans. One sub-card the board refuses to move does not hold back the others.
+   * one that is not delegated is left to humans. One sub-card the board refuses to move does not hold back the others.
    */
   private async promoteFrontier(subCards: Card[], trigger: string): Promise<void> {
     const { backlogState } = this.config;
     const frontier = subCards.filter(
-      (sub) => sub.state === backlogState && this.carriesLabelGate(sub) && !this.hasOpenBlocker(sub) && !sub.hasSubCards,
+      (sub) => sub.state === backlogState && sub.delegated && !this.hasOpenBlocker(sub) && !sub.hasSubCards,
     );
     for (const sub of frontier) {
       try {
@@ -503,11 +503,6 @@ export class Dispatcher {
         this.log.error(`${sub.key}: could not promote the sub-card: ${describe(error)}`);
       }
     }
-  }
-
-  /** Without a configured label gate, every card carries it. */
-  private carriesLabelGate(card: Card): boolean {
-    return this.config.label === undefined || card.labels.includes(this.config.label);
   }
 
   /** A blocker is open until it reaches the board's done state; a card with one never starts. */

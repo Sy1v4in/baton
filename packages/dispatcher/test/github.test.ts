@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CardId } from "../src/board.ts";
 import { GitHubBoard } from "../src/boards/github.ts";
+import type { NeedLabels } from "../src/boards/labels.ts";
 
 type Call = { query: string; variables: Record<string, unknown>; authorization: string | null };
 
@@ -10,7 +11,7 @@ function cardId(id: string): CardId {
 }
 
 /** Fakes the GitHub GraphQL endpoint: answers each operation by name and records what was sent. */
-function fakeGitHub(answers: Record<string, unknown[]>) {
+function fakeGitHub(answers: Record<string, unknown[]>, labels: NeedLabels = { gate: "ready-for-agent", autopilot: "autopilot", cloud: "agent:cloud" }) {
   const calls: Call[] = [];
   const fetch = async (_url: string | URL | Request, init?: RequestInit) => {
     const { query, variables } = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, unknown> };
@@ -23,7 +24,7 @@ function fakeGitHub(answers: Record<string, unknown[]>) {
   return {
     calls,
     fetch,
-    board: new GitHubBoard({ token: "ghp_test", owner: "Sy1v4in", repo: "psst", projectNumber: 1, fetch }),
+    board: new GitHubBoard({ token: "ghp_test", owner: "Sy1v4in", repo: "psst", projectNumber: 1, labels, fetch }),
   };
 }
 
@@ -63,7 +64,7 @@ function issueItem(overrides: {
   labels?: string[];
   assignees?: string[];
   blockedBy?: { id: string; number: number }[];
-  parent?: { id: string; number: number } | null;
+  parent?: { id: string; number: number; labels?: string[] } | null;
   subIssues?: { id: string; number: number }[];
   repo?: string;
   status?: string | null;
@@ -98,7 +99,7 @@ function issueItem(overrides: {
           assignees: { nodes: assignees.map((login) => ({ login })) },
           repository: { nameWithOwner: repo },
           blockedBy: { nodes: blockedBy },
-          parent,
+          parent: parent && { id: parent.id, number: parent.number, labels: { nodes: (parent.labels ?? []).map((name) => ({ name })) } },
           subIssues: { nodes: subIssues },
         };
   return {
@@ -143,7 +144,7 @@ describe("GitHubBoard", () => {
       ],
     });
 
-    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"], label: "ready-for-agent" });
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"] });
 
     expect(cards.map((card) => card.key)).toEqual(["7", "8", "15"]);
     expect(ignored).toEqual([]);
@@ -153,7 +154,7 @@ describe("GitHubBoard", () => {
       title: "Build the thing",
       description: "Details",
       state: "Ready",
-      labels: ["ready-for-agent"],
+      delegated: true,
       url: "https://github.com/Sy1v4in/psst/issues/7",
       repository: "Sy1v4in/psst",
     });
@@ -175,7 +176,7 @@ describe("GitHubBoard", () => {
       ],
     });
 
-    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"], label: "ready-for-agent" });
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"] });
 
     expect(cards).toEqual([]);
     expect(ignored.map((card) => [card.key, card.reason])).toEqual([
@@ -202,7 +203,7 @@ describe("GitHubBoard", () => {
       ],
     });
 
-    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"], label: "ready-for-agent" });
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"] });
 
     expect(cards.map((card) => card.key)).toEqual(["8"]);
     expect(ignored).toEqual([]);
@@ -225,14 +226,13 @@ describe("GitHubBoard", () => {
     const { cards, departed } = await board.listCards({
       triggerStates: ["Ready"],
       claimStates: ["In progress"],
-      label: "ready-for-agent",
       running: ["issue-7", "issue-8", "issue-9"].map(cardId),
     });
 
     expect(cards.map((card) => card.key)).toEqual(["7"]);
-    expect(departed.map((card) => [card.key, card.state, card.labels])).toEqual([
-      ["8", "Done", ["ready-for-agent"]],
-      ["9", "In progress", []],
+    expect(departed.map((card) => [card.key, card.state, card.delegated])).toEqual([
+      ["8", "Done", true],
+      ["9", "In progress", false],
     ]);
   });
 
@@ -248,7 +248,7 @@ describe("GitHubBoard", () => {
       ],
     });
 
-    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready", "In review"], claimStates: [], label: "ready-for-agent" });
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready", "In review"], claimStates: [] });
 
     expect(cards.map((card) => card.key)).toEqual(["9"]);
     expect(ignored.map((card) => [card.key, card.reason])).toEqual([
@@ -339,7 +339,7 @@ describe("GitHubBoard", () => {
       ],
     });
 
-    const { cards } = await board.listCards({ triggerStates: ["Ready"], claimStates: [], label: "ready-for-agent" });
+    const { cards } = await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
 
     expect(cards.find((card) => card.key === "7")?.blockedBy).toEqual([{ key: "2", state: "Ready" }]);
     expect(cards.find((card) => card.key === "8")?.blockedBy).toEqual([{ key: "99", state: "" }]);
@@ -359,7 +359,7 @@ describe("GitHubBoard", () => {
       ],
     });
 
-    const { cards } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"], label: "ready-for-agent" });
+    const { cards } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"] });
 
     expect(cards.find((card) => card.key === "3")).toMatchObject({
       parent: { id: "issue-1", key: "1", state: "In progress" },
@@ -380,7 +380,7 @@ describe("GitHubBoard", () => {
       ],
       UpdateItem: [ok],
     });
-    await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"], label: "ready-for-agent" });
+    await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"] });
 
     await board.moveCard(cardId("issue-1"), "In progress");
 
@@ -400,7 +400,7 @@ describe("GitHubBoard", () => {
       assignees: { nodes: [] },
       repository: { nameWithOwner: "Sy1v4in/psst" },
       blockedBy: { nodes: [] },
-      parent: { id: "issue-1", number: 1 },
+      parent: { id: "issue-1", number: 1, labels: { nodes: [] } },
       subIssues: { nodes: [] },
     };
     const { board, calls } = fakeGitHub({
@@ -443,7 +443,7 @@ describe("GitHubBoard", () => {
                     assignees: { nodes: [] },
                     repository: { nameWithOwner: "Sy1v4in/psst" },
                     blockedBy: { nodes: [] },
-                    parent: { id: "issue-1", number: 1 },
+                    parent: { id: "issue-1", number: 1, labels: { nodes: [] } },
                     subIssues: { nodes: [] },
                   },
                   {
@@ -456,7 +456,7 @@ describe("GitHubBoard", () => {
                     assignees: { nodes: [] },
                     repository: { nameWithOwner: "Sy1v4in/psst" },
                     blockedBy: { nodes: [] },
-                    parent: { id: "issue-1", number: 1 },
+                    parent: { id: "issue-1", number: 1, labels: { nodes: [] } },
                     subIssues: { nodes: [] },
                   },
                 ],
@@ -470,11 +470,48 @@ describe("GitHubBoard", () => {
 
     const subCards = await board.subCards(cardId("issue-1"));
 
-    expect(subCards.map((card) => [card.key, card.state, card.labels, card.parent?.key])).toEqual([
-      ["3", "Ready", ["ready-for-agent"], "1"],
-      ["4", "Done", [], "1"],
+    expect(subCards.map((card) => [card.key, card.state, card.delegated, card.parent?.key])).toEqual([
+      ["3", "Ready", true, "1"],
+      ["4", "Done", false, "1"],
     ]);
     expect(calls.some((call) => call.query.includes("SubCards"))).toBe(true);
+  });
+
+  it("says what a card and its parent spec need, read from the labels the board is configured with", async () => {
+    const labels = { gate: "agents", autopilot: "chain", cloud: "remote" };
+    const { board, calls } = fakeGitHub(
+      {
+        ProjectFields: [projectFields],
+        ListItems: [
+          itemsPage([
+            issueItem({ number: 3, labels: ["agents", "remote"], parent: { id: "issue-1", number: 1, labels: ["agents", "chain"] } }),
+            issueItem({ number: 5, labels: ["agents", "chain", "autopilot"], parent: { id: "issue-2", number: 2, labels: ["ready-for-agent", "autopilot"] } }),
+            issueItem({ number: 6, labels: ["ready-for-agent", "agent:cloud"] }),
+          ]),
+        ],
+      },
+      labels,
+    );
+
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
+
+    expect(cards.map((card) => [card.key, card.delegated, card.autopilot, card.target, card.parent])).toEqual([
+      ["3", true, false, "cloud", { id: "issue-1", key: "1", state: "", delegated: true, autopilot: true }],
+      ["5", true, true, "local", { id: "issue-2", key: "2", state: "", delegated: false, autopilot: false }],
+    ]);
+    expect(ignored.map((card) => [card.key, card.reason, card.delegated, card.target])).toEqual([["6", "no label gate", false, "local"]]);
+    expect(calls.find((call) => call.query.includes("ListItems"))?.query).toMatch(/parent \{ id number labels\(/);
+  });
+
+  it("delegates every card when the board has no label gate", async () => {
+    const { board } = fakeGitHub(
+      { ProjectFields: [projectFields], ListItems: [itemsPage([issueItem({ number: 7, labels: [], parent: { id: "issue-1", number: 1 } })])] },
+      { autopilot: "autopilot", cloud: "agent:cloud" },
+    );
+
+    const { cards } = await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
+
+    expect(cards.map((card) => [card.key, card.delegated, card.parent?.delegated])).toEqual([["7", true, true]]);
   });
 
   it("surfaces GraphQL errors", async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Repository } from "@baton/dispatcher-records";
 import type { Board, CardId } from "../src/board.ts";
+import type { NeedLabels } from "../src/boards/labels.ts";
 import { LinearBoard } from "../src/boards/linear.ts";
 
 type Call = { query: string; variables: Record<string, unknown>; authorization: string | null };
@@ -11,7 +12,7 @@ function cardId(id: string): CardId {
 }
 
 /** Fakes the Linear GraphQL endpoint: answers each operation by name and records what was sent. */
-function fakeLinear(answers: Record<string, unknown[]>) {
+function fakeLinear(answers: Record<string, unknown[]>, labels: NeedLabels = { gate: "agent", autopilot: "autopilot", cloud: "agent:cloud" }) {
   const calls: Call[] = [];
   const fetch = async (_url: string | URL | Request, init?: RequestInit) => {
     const { query, variables } = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, unknown> };
@@ -21,7 +22,7 @@ function fakeLinear(answers: Record<string, unknown[]>) {
     if (answer === undefined) throw new Error(`Unexpected operation ${operation}`);
     return new Response(JSON.stringify(answer), { status: 200 });
   };
-  return { calls, board: new LinearBoard({ apiKey: "lin_api_test", teamKey: "MEN", repository: "acme/menu" as Repository, fetch }) };
+  return { calls, board: new LinearBoard({ apiKey: "lin_api_test", teamKey: "MEN", repository: "acme/menu" as Repository, labels, fetch }) };
 }
 
 const states = { data: { workflowStates: { nodes: [{ id: "s-ready", name: "Ready" }, { id: "s-progress", name: "In Progress" }] } } };
@@ -31,7 +32,7 @@ type IssueSpec = string | {
   state?: string;
   labels?: string[];
   blockedBy?: { identifier: string; state: string }[];
-  parent?: { identifier: string; state: string };
+  parent?: { identifier: string; state: string; labels?: string[] };
   children?: string[];
 };
 
@@ -59,7 +60,14 @@ function issuesPage(issues: IssueSpec[], hasNextPage: boolean, endCursor: string
               })),
             },
             // The spec a card belongs to, with its state; a card's children make it a spec.
-            parent: parent ? { id: `id-${parent.identifier}`, identifier: parent.identifier, state: { name: parent.state } } : null,
+            parent: parent
+              ? {
+                  id: `id-${parent.identifier}`,
+                  identifier: parent.identifier,
+                  state: { name: parent.state },
+                  labels: { nodes: (parent.labels ?? []).map((name) => ({ name })) },
+                }
+              : null,
             children: { nodes: children.map((identifier) => ({ id: `id-${identifier}` })) },
           };
         }),
@@ -88,7 +96,7 @@ describe("LinearBoard", () => {
       ],
     });
 
-    const { cards } = await board.listCards({ triggerStates: ["Ready"], claimStates: [], label: "agent" });
+    const { cards } = await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
 
     expect(cards.find((card) => card.key === "MEN-1")?.blockedBy).toEqual([
       { key: "MEN-2", state: "Ready" },
@@ -116,7 +124,7 @@ describe("LinearBoard", () => {
       ],
     });
 
-    const { cards } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"], label: "agent" });
+    const { cards } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"] });
 
     expect(cards.find((card) => card.key === "MEN-1")).toMatchObject({
       parent: { id: "id-MEN-4", key: "MEN-4", state: "In Progress" },
@@ -142,7 +150,7 @@ describe("LinearBoard", () => {
                     state: { name: "Ready" },
                     labels: { nodes: [{ name: "agent" }] },
                     inverseRelations: { nodes: [] },
-                    parent: { id: "id-MEN-4", identifier: "MEN-4", state: { name: "In Progress" } },
+                    parent: { id: "id-MEN-4", identifier: "MEN-4", state: { name: "In Progress" }, labels: { nodes: [] } },
                     children: { nodes: [] },
                   },
                   {
@@ -154,7 +162,7 @@ describe("LinearBoard", () => {
                     state: { name: "Done" },
                     labels: { nodes: [] },
                     inverseRelations: { nodes: [] },
-                    parent: { id: "id-MEN-4", identifier: "MEN-4", state: { name: "In Progress" } },
+                    parent: { id: "id-MEN-4", identifier: "MEN-4", state: { name: "In Progress" }, labels: { nodes: [] } },
                     children: { nodes: [] },
                   },
                 ],
@@ -171,9 +179,9 @@ describe("LinearBoard", () => {
 
     const subCards = await board.subCards(cardId("id-MEN-4"));
 
-    expect(subCards.map((card) => [card.key, card.state, card.labels, card.parent?.key])).toEqual([
-      ["MEN-1", "Ready", ["agent"], "MEN-4"],
-      ["MEN-2", "Done", [], "MEN-4"],
+    expect(subCards.map((card) => [card.key, card.state, card.delegated, card.parent?.key])).toEqual([
+      ["MEN-1", "Ready", true, "MEN-4"],
+      ["MEN-2", "Done", false, "MEN-4"],
     ]);
     expect(calls.map((call) => call.variables)).toEqual([
       { id: "id-MEN-4", first: 100, after: null },
@@ -191,11 +199,11 @@ describe("LinearBoard", () => {
       ],
     });
 
-    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"], label: "agent" });
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"] });
 
     expect(cards.map((card) => card.key)).toEqual(["MEN-1", "MEN-2", "MEN-3", "MEN-4"]);
     expect(ignored).toEqual([]);
-    expect(cards[0]).toMatchObject({ id: "id-MEN-1", description: "", state: "In Progress", labels: ["agent"] });
+    expect(cards[0]).toMatchObject({ id: "id-MEN-1", description: "", state: "In Progress", delegated: true });
     expect(cards.map((card) => card.repository)).toEqual(["acme/menu", "acme/menu", "acme/menu", "acme/menu"]);
     expect(calls[0]?.authorization).toBe("lin_api_test");
     expect(calls[0]?.variables.filter).toEqual({
@@ -216,7 +224,7 @@ describe("LinearBoard", () => {
       ],
     });
 
-    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"], label: "agent" });
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"] });
 
     expect(cards.map((card) => card.key)).toEqual(["MEN-1", "MEN-2"]);
     expect(ignored.map((card) => [card.key, card.reason])).toEqual([
@@ -238,14 +246,13 @@ describe("LinearBoard", () => {
     const { cards, departed } = await board.listCards({
       triggerStates: ["Ready"],
       claimStates: ["In Progress"],
-      label: "agent",
       running: ["id-MEN-1", "id-MEN-2", "id-MEN-3"].map(cardId),
     });
 
     expect(cards.map((card) => card.key)).toEqual(["MEN-1"]);
-    expect(departed.map((card) => [card.key, card.state, card.labels])).toEqual([
-      ["MEN-2", "Done", ["agent"]],
-      ["MEN-3", "In Progress", []],
+    expect(departed.map((card) => [card.key, card.state, card.delegated])).toEqual([
+      ["MEN-2", "Done", true],
+      ["MEN-3", "In Progress", false],
     ]);
     expect(departed[0]).toMatchObject({ id: "id-MEN-2", repository: "acme/menu" });
     expect(calls[2]?.variables.filter).toEqual({ team: { key: { eq: "MEN" } }, id: { in: ["id-MEN-2", "id-MEN-3"] } });
@@ -256,20 +263,21 @@ describe("LinearBoard", () => {
       ListIssues: [issuesPage([{ identifier: "MEN-1", state: "In Progress" }], false), issuesPage([], false)],
     });
 
-    const { departed } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"], label: "agent", running: ["id-MEN-1"].map(cardId) });
+    const { departed } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"], running: ["id-MEN-1"].map(cardId) });
 
     expect(departed).toEqual([]);
     expect(calls).toHaveLength(2);
   });
 
   it("reads every watched state in one query when there is no label gate", async () => {
-    const { board, calls } = fakeLinear({
-      ListIssues: [issuesPage([{ identifier: "MEN-1", labels: [] }, { identifier: "MEN-2", state: "In Progress", labels: [] }], false)],
-    });
+    const { board, calls } = fakeLinear(
+      { ListIssues: [issuesPage([{ identifier: "MEN-1", labels: [] }, { identifier: "MEN-2", state: "In Progress", labels: [] }], false)] },
+      { autopilot: "autopilot", cloud: "agent:cloud" },
+    );
 
     const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"] });
 
-    expect(cards.map((card) => card.key)).toEqual(["MEN-1", "MEN-2"]);
+    expect(cards.map((card) => [card.key, card.delegated])).toEqual([["MEN-1", true], ["MEN-2", true]]);
     expect(ignored).toEqual([]);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.variables.filter).toEqual({ team: { key: { eq: "MEN" } }, state: { name: { in: ["Ready", "In Progress"] } } });
@@ -309,6 +317,35 @@ describe("LinearBoard", () => {
     const board: Board = fakeLinear({}).board;
 
     expect(board.claim).toBeUndefined();
+  });
+
+  it("says what a card and its parent spec need, read from the labels the board is configured with", async () => {
+    const { board, calls } = fakeLinear(
+      {
+        ListIssues: [
+          issuesPage([], false),
+          issuesPage(
+            [
+              { identifier: "MEN-3", labels: ["agents", "remote"], parent: { identifier: "MEN-1", state: "In Progress", labels: ["agents", "chain"] } },
+              { identifier: "MEN-5", labels: ["agents", "chain", "autopilot"], parent: { identifier: "MEN-2", state: "Backlog", labels: ["agent", "autopilot"] } },
+              { identifier: "MEN-6", labels: ["agent", "agent:cloud"] },
+            ],
+            false,
+          ),
+        ],
+      },
+      { gate: "agents", autopilot: "chain", cloud: "remote" },
+    );
+
+    const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"] });
+
+    expect(cards.map((card) => [card.key, card.delegated, card.autopilot, card.target, card.parent])).toEqual([
+      ["MEN-3", true, false, "cloud", { id: "id-MEN-1", key: "MEN-1", state: "In Progress", delegated: true, autopilot: true }],
+      ["MEN-5", true, true, "local", { id: "id-MEN-2", key: "MEN-2", state: "Backlog", delegated: false, autopilot: false }],
+    ]);
+    expect(ignored.map((card) => [card.key, card.reason, card.delegated, card.target])).toEqual([["MEN-6", "no label gate", false, "local"]]);
+    expect(calls[0]?.variables.filter).toMatchObject({ labels: { some: { name: { eq: "agents" } } } });
+    expect(calls[0]?.query).toMatch(/parent \{ id identifier state \{ name \} labels \{/);
   });
 
   it("surfaces GraphQL errors", async () => {

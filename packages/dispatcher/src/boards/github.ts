@@ -2,6 +2,7 @@ import type { BoardId, CardKey, Repository } from "@baton/dispatcher-records";
 import type { Board, Card, CardId, CardListing, CardQuery, IgnoredCard, IgnoredReason, Parent } from "../board.ts";
 import { positiveInt } from "../env.ts";
 import { graphqlRequest } from "../github/graphql.ts";
+import { cardNeeds, labelNames, needLabelsFromEnv, type NeedLabels, parentNeeds } from "./labels.ts";
 import type { BoardModule } from "./module.ts";
 
 const PAGE_SIZE = 100;
@@ -36,7 +37,7 @@ const LIST_ITEMS = `
                 assignees(first: 30) { nodes { login } }
                 repository { nameWithOwner }
                 blockedBy(first: 50) { nodes { id number } }
-                parent { id number }
+                parent { id number labels(first: 30) { nodes { name } } }
                 subIssues(first: 50) { nodes { id number } }
               }
             }
@@ -60,7 +61,7 @@ const SUB_CARDS = `
             assignees(first: 30) { nodes { login } }
             repository { nameWithOwner }
             blockedBy(first: 50) { nodes { id number } }
-            parent { id number }
+            parent { id number labels(first: 30) { nodes { name } } }
             subIssues(first: 50) { nodes { id number } }
           }
           pageInfo { hasNextPage endCursor }
@@ -120,7 +121,7 @@ type IssueContent = {
   assignees: { nodes: { login: string }[] };
   repository: { nameWithOwner: string };
   blockedBy: { nodes: { id: string; number: number }[] };
-  parent: { id: string; number: number } | null;
+  parent: { id: string; number: number; labels: { nodes: { name: string }[] } } | null;
   subIssues: { nodes: { id: string; number: number }[] };
 };
 
@@ -148,6 +149,8 @@ export type GitHubBoardOptions = {
   projectNumber: number;
   /** Name of the project field holding the agent the card was handed to. */
   driverField?: string;
+  /** The labels the board's issues express their needs with. */
+  labels: NeedLabels;
   fetch?: typeof fetch;
 };
 
@@ -161,6 +164,7 @@ export class GitHubBoard implements Board {
   private readonly repo: string;
   private readonly projectNumber: number;
   private readonly driverField: string;
+  private readonly labels: NeedLabels;
   private readonly fetch: typeof fetch;
   private projectInfoPromise?: Promise<ProjectInfo>;
   private readonly itemIdByIssueId = new Map<CardId, string>();
@@ -171,6 +175,7 @@ export class GitHubBoard implements Board {
     this.repo = options.repo;
     this.projectNumber = options.projectNumber;
     this.driverField = options.driverField ?? "Driver";
+    this.labels = options.labels;
     this.fetch = options.fetch ?? globalThis.fetch;
   }
 
@@ -212,8 +217,8 @@ export class GitHubBoard implements Board {
       const trigger = query.triggerStates.includes(state);
       const watched = trigger || query.claimStates.includes(state);
       if (!watched && !running.has(issue.id as CardId)) continue;
-      const card: Card = toCard(issue, state, stateByIssueId);
-      const reason = missedCondition(card, query.label, wantedRepo);
+      const card: Card = toCard(issue, state, stateByIssueId, this.labels);
+      const reason = missedCondition(card, wantedRepo);
       // In a claim state, only the dispatcher's own cards matter: an owned card there is its agent at work.
       const missed = trigger ? (reason ?? ownership(issue, item)) : reason;
       if (trigger && missed) {
@@ -229,7 +234,7 @@ export class GitHubBoard implements Board {
     return { cards, ignored, departed };
   }
 
-  /** A spec's sub-cards, in every state, whatever their labels: its sub-issues, staged by the project's Status. */
+  /** A spec's sub-cards, in every state, delegated or not: its sub-issues, staged by the project's Status. */
   async subCards(cardId: CardId): Promise<Card[]> {
     const nodes: IssueContent[] = [];
     let cursor: string | null = null;
@@ -240,7 +245,7 @@ export class GitHubBoard implements Board {
       cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
     } while (cursor !== null);
     const stateByIssueId = await this.itemStates();
-    return nodes.map((issue) => toCard(issue, stateByIssueId.get(issue.id) ?? "", stateByIssueId));
+    return nodes.map((issue) => toCard(issue, stateByIssueId.get(issue.id) ?? "", stateByIssueId, this.labels));
   }
 
   /** Every issue of the project with its Status, the book the reads state their cards and parents with; maps each to its item. */
@@ -338,36 +343,48 @@ export class GitHubBoard implements Board {
   }
 }
 
-/** The conditions every card the dispatcher acts on meets: the label gate and the board's repository. */
-function missedCondition(card: Card, label: string | undefined, repository: string): IgnoredReason | undefined {
-  if (label !== undefined && !card.labels.includes(label)) return "no label gate";
+/** The conditions every card the dispatcher acts on meets: delegated, in the board's repository. */
+function missedCondition(card: Card, repository: string): IgnoredReason | undefined {
+  if (!card.delegated) return "no label gate";
   if (card.repository !== repository) return "unwatched repository";
   return undefined;
 }
 
-/** Maps one issue onto a card: its parent (the spec it belongs to) and its own sub-cards, with their book states. */
-function toCard(issue: IssueContent, state: string, stateByIssueId: Map<string, string>): Card {
+/**
+ * Maps one issue onto a card: what its labels say it needs, its parent (the spec it belongs to, with its own needs)
+ * and its own sub-cards, with their book states.
+ */
+function toCard(issue: IssueContent, state: string, stateByIssueId: Map<string, string>, labels: NeedLabels): Card {
   return {
     id: issue.id as CardId,
     key: String(issue.number) as CardKey,
     title: issue.title,
     description: issue.body ?? "",
     state,
-    labels: issue.labels.nodes.map((label) => label.name),
+    ...cardNeeds(labelNames(issue.labels), labels),
     url: issue.url,
     repository: issue.repository.nameWithOwner as Repository,
     blockedBy: issue.blockedBy.nodes.map((blocker) => ({
       key: String(blocker.number) as CardKey,
       state: stateByIssueId.get(blocker.id) ?? "",
     })),
-    parent: toParent(issue.parent, stateByIssueId),
+    parent: toParent(issue.parent, stateByIssueId, labels),
     hasSubCards: issue.subIssues.nodes.length > 0,
   };
 }
 
-/** The parent spec of a card, with its key and the state its item holds on the project (none when it is outside it). */
-function toParent(parent: IssueContent["parent"], stateByIssueId: Map<string, string>): Parent | undefined {
-  return parent ? { id: parent.id as CardId, key: String(parent.number) as CardKey, state: stateByIssueId.get(parent.id) ?? "" } : undefined;
+/**
+ * The parent spec of a card, with its key, the state its item holds on the project (none when it is outside it) and
+ * what its labels say it needs.
+ */
+function toParent(parent: IssueContent["parent"], stateByIssueId: Map<string, string>, labels: NeedLabels): Parent | undefined {
+  if (!parent) return undefined;
+  return {
+    id: parent.id as CardId,
+    key: String(parent.number) as CardKey,
+    state: stateByIssueId.get(parent.id) ?? "",
+    ...parentNeeds(labelNames(parent.labels), labels),
+  };
 }
 
 /** A trigger-state card already owned is left alone; a leftover `Driver` names the dispatcher's own claim. */
@@ -390,14 +407,16 @@ export const github: BoardModule = {
     const repo = env.GITHUB_REPO as string;
     const projectNumber = positiveInt(env, "GITHUB_PROJECT_NUMBER");
     const driverField = env.GITHUB_DRIVER_FIELD ?? "Driver";
+    const labels = needLabelsFromEnv(env, "ready-for-agent");
     return {
       id: `github:${owner}/projects/${projectNumber}` as BoardId,
       description: `GitHub project #${projectNumber} on ${owner}/${repo}`,
-      defaults: { claim: "In progress", success: "In review", label: "ready-for-agent", done: "Done", backlog: "Backlog" },
+      defaults: { claim: "In progress", success: "In review", done: "Done", backlog: "Backlog" },
+      labels,
       // The card is an issue of the repository the pull request is opened on.
       cardReference: (card) => `#${card.key}`,
       async open() {
-        return { board: new GitHubBoard({ token, owner, repo, projectNumber, driverField }), repository: `${owner}/${repo}` as Repository };
+        return { board: new GitHubBoard({ token, owner, repo, projectNumber, driverField, labels }), repository: `${owner}/${repo}` as Repository };
       },
     };
   },

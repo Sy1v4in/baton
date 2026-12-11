@@ -51,7 +51,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => 
 
 const watched = config.dispatcher.rules.map((rule) => `"${rule.trigger}" -> ${rule.role}`).join(", ");
 console.info(
-  `Watching ${config.board.description} (label "${config.dispatcher.label}") every ${config.pollIntervalMs / 1000}s: ${watched}`,
+  `Watching ${config.board.description} (label "${config.board.labels.gate}") every ${config.pollIntervalMs / 1000}s: ${watched}`,
 );
 console.info(publishing.description);
 console.info(`Recording runs in ${config.recordsDir}`);
