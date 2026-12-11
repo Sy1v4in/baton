@@ -18,6 +18,7 @@ describe("loadConfig", () => {
     expect(config.board.description).toBe("Linear team MEN");
     expect(config.dispatcher.rules[0]).toMatchObject({ claim: "In Progress", success: "In Review" });
     expect(config.dispatcher.label).toBe("agent");
+    expect(config.dispatcher.doneState).toBe("Done");
     expect(config.pollIntervalMs).toBe(30_000);
     expect(config.baseBranch).toBe("main");
   });
