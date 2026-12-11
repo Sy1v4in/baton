@@ -12,7 +12,7 @@ The obvious fix, a pull request per sub-card, ties the pace of a spec to the use
 
 The dispatcher walks the spec's graph on the board, one card at a time, and every card stays a switch.
 
-- A **spec** is a card that has sub-cards. It is never built as a single unit. Only a **delegated** spec, one carrying the label gate, is the dispatcher's: a spec that is not delegated is never claimed, moved or closed.
+- A **spec** is a card that has sub-cards. It is never built as a single unit. Only a **delegated** spec, one carrying the board's delegation label, is the dispatcher's: a spec that is not delegated is never claimed, moved or closed.
 - **Switching a sub-card on** (moving it to `Ready`) builds that sub-card alone, and moves its delegated spec to `In progress` so that the board shows the work under it.
 - A spec in `In progress` that carries the **`autopilot`** label, set by a human, makes the dispatcher **chain** the spec. Every delegated sub-card waiting in the backlog with no open blocker is moved to `Ready` and picked up by the usual path.
 - A card with an **open blocker** waits in `Ready` as an ignored card until the blocker is `Done`.
@@ -76,8 +76,8 @@ The dispatcher walks the spec's graph on the board, one card at a time, and ever
 45. As a user, I want a sub-card in `In review` to keep blocking the sub-cards it blocks until I move it to `Done`, so that the next slice forks from a `main` that holds it.
 46. As a user, I want a spec whose every sub-card is `Done` and whose work is all in `main` to move to `Done` with a comment, so that a spec built slice by slice ends without a pull request of its own.
 47. As a user, I want a spec that mixed both modes to be closed into its single pull request when its integration branch still holds work that `main` does not, so that no integrated slice is left behind.
-48. As a user, I want a spec without the label gate to be invisible to the dispatcher, never claimed, moved or closed, so that my team's own epics are never touched.
-49. As a user, I want a delegated sub-card of a spec without the label gate to be built without autopilot, its spec left where it is, so that I can hand one slice of a team epic to an agent.
+48. As a user, I want a spec that is not delegated to be invisible to the dispatcher, never claimed, moved or closed, so that my team's own epics are never touched.
+49. As a user, I want a delegated sub-card of a spec that is not delegated to be built without autopilot, its spec left where it is, so that I can hand one slice of a team epic to an agent.
 50. As a user, I want a sub-card built without autopilot on a repository that does not publish to be built there like a standalone card, so that both kinds of cards follow one rule.
 
 ## Implementation Decisions
@@ -90,7 +90,7 @@ The dispatcher walks the spec's graph on the board, one card at a time, and ever
   - all sub-cards `Done`.
 
   The adapters keep judging the conditions they already own: delegation, the repository and the ownership markers.
-- **A card says what it needs, never its labels.** A label is only how a board expresses a need, so `Card` exposes the needs instead of `labels`: `delegated` (the label gate), `autopilot` and the sandbox `target` (the cloud label). Its parent carries `delegated` and `autopilot` too, so that a sub-card's mode is read at its claim without another read. The label names (the label gate, `AUTOPILOT_LABEL`, `CLOUD_LABEL`) belong to the board's configuration, and the adapters are the only code that reads labels.
+- **A card says what it needs, never its labels.** A label is only how a board expresses a need, so `Card` exposes the needs instead of `labels`: `delegated` (the delegation label), `autopilot` and the sandbox `target` (the cloud label). Its parent carries `delegated` and `autopilot` too, so that a sub-card's mode is read at its claim without another read. The label names (`AGENT_LABEL`, `AUTOPILOT_LABEL`, `CLOUD_LABEL`) belong to the board's configuration, and the adapters are the only code that reads labels.
 - **Relations come from the native board links.** On GitHub, sub-issues give the parent and the sub-cards, and issue dependencies give the blockers. On Linear, parent and children give the structure, and `blocks` relations give the blockers. The order of sub-issues is ignored.
 - **The board knows its backlog and done states.** Each board module's defaults gain the name of its backlog state, the only state autopilot promotes from, and of its done state. Startup validation checks that both exist on the board. The autopilot label is configurable (`AUTOPILOT_LABEL`) and defaults to `autopilot`.
 - **The dispatch predicate grows four ignored reasons, judged by the dispatcher after the board's.** These are an open blocker, a nested spec, a spec without autopilot, and publishing disabled for a spec or a sub-card under autopilot. The records' ignored-reason schema gains them, and the dashboard shows them like the existing reasons.
@@ -136,7 +136,7 @@ The dispatcher walks the spec's graph on the board, one card at a time, and ever
   1. **`Dispatcher`, the main seam.** `tick()` driven with an `InMemoryBoard` that holds parents, sub-cards and blockers, with a `ControlledRunner` that tells roles apart, and with a fake of the integration branch seam. It covers:
      - spec detection;
      - the four ignored reasons;
-     - promotion under autopilot, and its limits (backlog state only, label gate, open blockers);
+     - promotion under autopilot, and its limits (backlog state only, delegated, open blockers);
      - claiming a sub-card claims its spec;
      - landed means `Done`, and unblocks the next sub-card on the next tick;
      - a conflict starts an integrator in the same slot, and is `Blocked` past the bound;

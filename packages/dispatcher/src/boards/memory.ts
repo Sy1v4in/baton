@@ -41,7 +41,7 @@ export class InMemoryBoard implements Board {
     return [...this.stateNames];
   }
 
-  /** Judges the label gate only: an in-memory card has no ownership markers and names its own repository. */
+  /** Judges delegation only: an in-memory card has no ownership markers and names its own repository. */
   async listCards(query: CardQuery): Promise<CardListing> {
     const listing: CardListing = { cards: [], ignored: [], departed: [] };
     for (const stored of this.cards.values()) {
@@ -49,7 +49,7 @@ export class InMemoryBoard implements Board {
       const trigger = query.triggerStates.includes(card.state);
       const watched = trigger || query.claimStates.includes(card.state);
       if (watched && card.delegated) listing.cards.push(card);
-      else if (trigger) listing.ignored.push({ ...card, reason: "no label gate" });
+      else if (trigger) listing.ignored.push({ ...card, reason: "not delegated" });
       else if (query.running?.includes(card.id)) listing.departed.push(card);
     }
     return listing;

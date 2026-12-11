@@ -17,7 +17,7 @@ describe("loadConfig", () => {
     expect(config.board.id).toBe("linear:MEN");
     expect(config.board.description).toBe("Linear team MEN");
     expect(config.dispatcher.rules[0]).toMatchObject({ claim: "In Progress", success: "In Review" });
-    expect(config.board.labels).toEqual({ gate: "agent", autopilot: "autopilot", cloud: "agent:cloud" });
+    expect(config.board.labels).toEqual({ delegated: "agent", autopilot: "autopilot", cloud: "agent:cloud" });
     expect(config.dispatcher.doneState).toBe("Done");
     expect(config.dispatcher.backlogState).toBe("Backlog");
     expect(config.dispatcher).not.toHaveProperty("label");
@@ -27,7 +27,7 @@ describe("loadConfig", () => {
 
   it("reads the board's autopilot and cloud labels from AUTOPILOT_LABEL and CLOUD_LABEL", () => {
     expect(loadConfig({ ...required, AUTOPILOT_LABEL: "chain", CLOUD_LABEL: "remote" }).board.labels).toEqual({
-      gate: "agent",
+      delegated: "agent",
       autopilot: "chain",
       cloud: "remote",
     });
@@ -109,7 +109,7 @@ describe("loadConfig with a GitHub board", () => {
 
     expect(config.board.id).toBe("github:Sy1v4in/projects/1");
     expect(config.board.description).toBe("GitHub project #1 on Sy1v4in/psst");
-    expect(config.board.labels.gate).toBe("ready-for-agent");
+    expect(config.board.labels.delegated).toBe("ready-for-agent");
     expect(config.dispatcher.rules[0]).toMatchObject({
       trigger: "Ready",
       claim: "In progress",
@@ -132,7 +132,7 @@ describe("loadConfig with a GitHub board", () => {
       ...access,
     });
 
-    expect(config.board.labels.gate).toBe("custom");
+    expect(config.board.labels.delegated).toBe("custom");
   });
 
   it("rejects an unknown board choice", () => {

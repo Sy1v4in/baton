@@ -11,7 +11,7 @@ function cardId(id: string): CardId {
 }
 
 /** Fakes the GitHub GraphQL endpoint: answers each operation by name and records what was sent. */
-function fakeGitHub(answers: Record<string, unknown[]>, labels: NeedLabels = { gate: "ready-for-agent", autopilot: "autopilot", cloud: "agent:cloud" }) {
+function fakeGitHub(answers: Record<string, unknown[]>, labels: NeedLabels = { delegated: "ready-for-agent", autopilot: "autopilot", cloud: "agent:cloud" }) {
   const calls: Call[] = [];
   const fetch = async (_url: string | URL | Request, init?: RequestInit) => {
     const { query, variables } = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, unknown> };
@@ -125,7 +125,7 @@ describe("GitHubBoard", () => {
     expect(calls[0]?.variables).toEqual({ login: "Sy1v4in", number: 1 });
   });
 
-  it("lists the labelled issue cards of the repo in the watched states, following every page", async () => {
+  it("lists the delegated issue cards of the repo in the watched states, following every page", async () => {
     const { board, calls } = fakeGitHub({
       ProjectFields: [projectFields],
       ListItems: [
@@ -182,7 +182,7 @@ describe("GitHubBoard", () => {
     expect(ignored.map((card) => [card.key, card.reason])).toEqual([
       ["9", "assignee present"],
       ["10", "Driver present"],
-      ["11", "no label gate"],
+      ["11", "not delegated"],
       ["12", "unwatched repository"],
       // A claim left behind names the dispatcher's own marker.
       ["17", "Driver present"],
@@ -191,7 +191,7 @@ describe("GitHubBoard", () => {
     expect(ignored[3]).toMatchObject({ key: "12", repository: "other/owner" });
   });
 
-  it("keeps returning only the label-gated cards of the repo in claim states, owned or not", async () => {
+  it("keeps returning only the delegated cards of the repo in claim states, owned or not", async () => {
     const { board } = fakeGitHub({
       ProjectFields: [projectFields],
       ListItems: [
@@ -478,7 +478,7 @@ describe("GitHubBoard", () => {
   });
 
   it("says what a card and its parent spec need, read from the labels the board is configured with", async () => {
-    const labels = { gate: "agents", autopilot: "chain", cloud: "remote" };
+    const labels = { delegated: "agents", autopilot: "chain", cloud: "remote" };
     const { board, calls } = fakeGitHub(
       {
         ProjectFields: [projectFields],
@@ -499,11 +499,11 @@ describe("GitHubBoard", () => {
       ["3", true, false, "cloud", { id: "issue-1", key: "1", state: "", delegated: true, autopilot: true }],
       ["5", true, true, "local", { id: "issue-2", key: "2", state: "", delegated: false, autopilot: false }],
     ]);
-    expect(ignored.map((card) => [card.key, card.reason, card.delegated, card.target])).toEqual([["6", "no label gate", false, "local"]]);
+    expect(ignored.map((card) => [card.key, card.reason, card.delegated, card.target])).toEqual([["6", "not delegated", false, "local"]]);
     expect(calls.find((call) => call.query.includes("ListItems"))?.query).toMatch(/parent \{ id number labels\(/);
   });
 
-  it("delegates every card when the board has no label gate", async () => {
+  it("delegates every card when the board has no delegation label", async () => {
     const { board } = fakeGitHub(
       { ProjectFields: [projectFields], ListItems: [itemsPage([issueItem({ number: 7, labels: [], parent: { id: "issue-1", number: 1 } })])] },
       { autopilot: "autopilot", cloud: "agent:cloud" },

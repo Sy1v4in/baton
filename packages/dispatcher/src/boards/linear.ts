@@ -100,10 +100,10 @@ export class LinearBoard implements Board {
   }
 
   /**
-   * The label gate is the only condition of the dispatch predicate Linear has (no ownership markers, one
-   * repository). Claim states are read label-gated; trigger states are read whole, so the cards without the label
-   * come back as ignored instead of being filtered out by the API. A running card those queries miss is looked up
-   * by id, so the dispatcher can say where it went.
+   * Delegation is the only condition of the dispatch predicate Linear has (no ownership markers, one repository).
+   * Claim states are read filtered on the delegation label; trigger states are read whole, so the cards that are not
+   * delegated come back as ignored instead of being filtered out by the API. A running card those queries miss is
+   * looked up by id, so the dispatcher can say where it went.
    */
   async listCards({ triggerStates, claimStates, running = [] }: CardQuery): Promise<CardListing> {
     const { cards, ignored } = await this.watchedCards(triggerStates, claimStates);
@@ -114,11 +114,11 @@ export class LinearBoard implements Board {
   }
 
   private async watchedCards(triggerStates: string[], claimStates: string[]): Promise<Omit<CardListing, "departed">> {
-    const { gate } = this.labels;
-    if (gate === undefined) return { cards: await this.issuesIn([...triggerStates, ...claimStates]), ignored: [] };
-    const claimed = claimStates.length > 0 ? await this.issuesIn(claimStates, gate) : [];
+    const { delegated } = this.labels;
+    if (delegated === undefined) return { cards: await this.issuesIn([...triggerStates, ...claimStates]), ignored: [] };
+    const claimed = claimStates.length > 0 ? await this.issuesIn(claimStates, delegated) : [];
     const triggered = triggerStates.length > 0 ? await this.issuesIn(triggerStates) : [];
-    const ignored: IgnoredCard[] = triggered.filter((card) => !card.delegated).map((card) => ({ ...card, reason: "no label gate" }));
+    const ignored: IgnoredCard[] = triggered.filter((card) => !card.delegated).map((card) => ({ ...card, reason: "not delegated" }));
     return { cards: [...claimed, ...triggered.filter((card) => card.delegated)], ignored };
   }
 

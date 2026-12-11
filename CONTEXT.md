@@ -55,14 +55,11 @@ The named persona a run is for: `builder` behind a rule, `reviewer` and `integra
 _Avoid_: worker.
 
 **Delegated**:
-A card the team handed to agents. The dispatcher touches only delegated cards: the others are the team's regular work and stay untouched, and a spec that is not delegated is invisible to it, whatever its sub-cards.
-_Avoid_: claimable (that is the dispatch predicate), agent card.
-
-**Label gate**:
-The issue label that marks a card delegated (`agent` on Linear, `ready-for-agent` on GitHub). Only the board adapters read it.
+A card the team handed to agents. The dispatcher touches only delegated cards: the others are the team's regular work and stay untouched, and a spec that is not delegated is invisible to it, whatever its sub-cards. The team delegates a card by giving it the board's delegation label (`AGENT_LABEL`: `agent` on Linear, `ready-for-agent` on GitHub), which only the board adapters read.
+_Avoid_: claimable (that is the dispatch predicate), agent card, label gate (the label is only how a board marks the card).
 
 **Dispatch predicate**:
-The conditions that make a card eligible for dispatch (GitHub): it sits in `Ready`, carries the label gate, and has neither an **assignee** nor a **Driver** value. The claim gives it both, so a dispatched card no longer matches the predicate.
+The conditions that make a card eligible for dispatch (GitHub): it sits in `Ready`, is delegated, and has neither an **assignee** nor a **Driver** value. The claim gives it both, so a dispatched card no longer matches the predicate.
 _Avoid_: eligibility, triage.
 
 **Assignee**:
@@ -73,7 +70,7 @@ The project custom field naming the agent the card was handed to (`model@harness
 _Avoid_: owner, pilot, responsable (French).
 
 **Ignored card**:
-A card in a trigger state that fails the dispatch predicate; the dispatcher names the condition it misses (label gate, assignee, Driver, unwatched repository, unsupported sandbox target).
+A card in a trigger state that fails the dispatch predicate; the dispatcher names the condition it misses (not delegated, assignee, Driver, unwatched repository, unsupported sandbox target).
 _Avoid_: skipped, filtered, rejected.
 
 **Stale claim**:

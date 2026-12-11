@@ -12,7 +12,7 @@ function cardId(id: string): CardId {
 }
 
 /** Fakes the Linear GraphQL endpoint: answers each operation by name and records what was sent. */
-function fakeLinear(answers: Record<string, unknown[]>, labels: NeedLabels = { gate: "agent", autopilot: "autopilot", cloud: "agent:cloud" }) {
+function fakeLinear(answers: Record<string, unknown[]>, labels: NeedLabels = { delegated: "agent", autopilot: "autopilot", cloud: "agent:cloud" }) {
   const calls: Call[] = [];
   const fetch = async (_url: string | URL | Request, init?: RequestInit) => {
     const { query, variables } = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, unknown> };
@@ -216,7 +216,7 @@ describe("LinearBoard", () => {
     expect(calls[3]?.variables.after).toBe("cursor-2");
   });
 
-  it("reports the trigger-state cards without the label gate as ignored, and never the ones in claim states", async () => {
+  it("reports the trigger-state cards that are not delegated as ignored, and never the ones in claim states", async () => {
     const { board } = fakeLinear({
       ListIssues: [
         issuesPage([{ identifier: "MEN-1", state: "In Progress" }], false),
@@ -228,8 +228,8 @@ describe("LinearBoard", () => {
 
     expect(cards.map((card) => card.key)).toEqual(["MEN-1", "MEN-2"]);
     expect(ignored.map((card) => [card.key, card.reason])).toEqual([
-      ["MEN-3", "no label gate"],
-      ["MEN-4", "no label gate"],
+      ["MEN-3", "not delegated"],
+      ["MEN-4", "not delegated"],
     ]);
     expect(ignored[0]).toMatchObject({ id: "id-MEN-3", title: "Title MEN-3", state: "Ready", repository: "acme/menu" });
   });
@@ -269,7 +269,7 @@ describe("LinearBoard", () => {
     expect(calls).toHaveLength(2);
   });
 
-  it("reads every watched state in one query when there is no label gate", async () => {
+  it("reads every watched state in one query when the board has no delegation label", async () => {
     const { board, calls } = fakeLinear(
       { ListIssues: [issuesPage([{ identifier: "MEN-1", labels: [] }, { identifier: "MEN-2", state: "In Progress", labels: [] }], false)] },
       { autopilot: "autopilot", cloud: "agent:cloud" },
@@ -334,7 +334,7 @@ describe("LinearBoard", () => {
           ),
         ],
       },
-      { gate: "agents", autopilot: "chain", cloud: "remote" },
+      { delegated: "agents", autopilot: "chain", cloud: "remote" },
     );
 
     const { cards, ignored } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"] });
@@ -343,7 +343,7 @@ describe("LinearBoard", () => {
       ["MEN-3", true, false, "cloud", { id: "id-MEN-1", key: "MEN-1", state: "In Progress", delegated: true, autopilot: true }],
       ["MEN-5", true, true, "local", { id: "id-MEN-2", key: "MEN-2", state: "Backlog", delegated: false, autopilot: false }],
     ]);
-    expect(ignored.map((card) => [card.key, card.reason, card.delegated, card.target])).toEqual([["MEN-6", "no label gate", false, "local"]]);
+    expect(ignored.map((card) => [card.key, card.reason, card.delegated, card.target])).toEqual([["MEN-6", "not delegated", false, "local"]]);
     expect(calls[0]?.variables.filter).toMatchObject({ labels: { some: { name: { eq: "agents" } } } });
     expect(calls[0]?.query).toMatch(/parent \{ id identifier state \{ name \} labels \{/);
   });

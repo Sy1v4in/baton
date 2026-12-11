@@ -34,7 +34,7 @@ export type Card = {
   title: string;
   description: string;
   state: string;
-  /** The team handed the card to agents (the label gate): the dispatcher touches only delegated cards. */
+  /** The team handed the card to agents (the delegation label): the dispatcher touches only delegated cards. */
   delegated: boolean;
   /** The spec chains its sub-cards (the autopilot label). */
   autopilot: boolean;
@@ -63,7 +63,7 @@ export type CardQuery = {
 
 /**
  * The conditions of the dispatch predicate a board can judge. When several fail, the first one in this order is
- * named: the label gate, then the repository, then the ownership markers, the dispatcher's `Driver` before the assignee.
+ * named: delegation, then the repository, then the ownership markers, the dispatcher's `Driver` before the assignee.
  * The dispatcher's own reasons -- the sandbox target, the open blockers and the spec structure -- are judged after it,
  * never here.
  */
