@@ -392,7 +392,7 @@ describe("Dispatcher", () => {
 
     expect(runner.runFor("1").signal.aborted).toBe(true);
     expect(board.card(cardId("1")).state).toBe("In Progress");
-    expect(board.comments.at(-1)?.markdown).toBe('Agent stopped: card in "In Progress" no longer carries the label gate.');
+    expect(board.comments.at(-1)?.markdown).toBe('Agent stopped: card in "In Progress" is no longer delegated to agents.');
   });
 
   it("says plainly the card left the dispatcher's states when the board can no longer find it", async () => {
@@ -2230,7 +2230,7 @@ describe("Stopping a spec", () => {
     expect(runner.runFor("1").signal.aborted).toBe(true);
     expect(board.comments.at(-1)).toMatchObject({
       cardId: "1",
-      markdown: 'Agent stopped: spec `MEN-9` in "In Progress" no longer carries the label gate.',
+      markdown: 'Agent stopped: spec `MEN-9` in "In Progress" is no longer delegated to agents.',
     });
     await dispatcher.tick();
     expect(board.card(cardId("1")).state).toBe("Blocked");
@@ -2305,7 +2305,7 @@ describe("Stopping a spec", () => {
     expect(runner.runFor("9").signal.aborted).toBe(true);
     expect(board.comments.at(-1)).toMatchObject({
       cardId: "9",
-      markdown: 'Agent stopped: spec `MEN-9` in "In Progress" no longer carries the label gate.',
+      markdown: 'Agent stopped: spec `MEN-9` in "In Progress" is no longer delegated to agents.',
     });
   });
 
