@@ -441,7 +441,7 @@ export class Dispatcher {
       const why = "reason" in card ? ` (ignored: ${card.reason})` : "";
       return `${subject} was moved to "${card.state}"${why}`;
     }
-    if (!card.delegated) return `${subject} in "${card.state}" no longer carries the label gate`;
+    if (!card.delegated) return `${subject} in "${card.state}" is no longer delegated to agents`;
     return `${subject} in "${card.state}" no longer qualifies for the dispatcher`;
   }
 
