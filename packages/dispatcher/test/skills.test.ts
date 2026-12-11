@@ -73,6 +73,13 @@ describe("skills", () => {
     expect(prompt).toContain("/code-review");
   });
 
+  it("ships a builder prompt that names the run's fetched base, not the host's checked-out branch", async () => {
+    const prompt = await readFile(join(defaultSkillsPath(), "..", "prompts", "builder.md"), "utf8");
+
+    expect(prompt).toContain("created from {{BASE_BRANCH}}");
+    expect(prompt).not.toContain("{{TARGET_BRANCH}}");
+  });
+
   it("ships a closing integrator prompt that rebases onto the fetched base, not the host's checked-out branch", async () => {
     const prompt = await readFile(join(defaultSkillsPath(), "..", "prompts", "integrator.md"), "utf8");
 

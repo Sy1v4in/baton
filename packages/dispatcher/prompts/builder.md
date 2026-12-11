@@ -1,5 +1,5 @@
 You are the builder agent. A teammate moved card {{CARD_KEY}} to the column that hands it to you.
-You work on branch {{SOURCE_BRANCH}}, created from {{TARGET_BRANCH}}.
+You work on branch {{SOURCE_BRANCH}}, created from {{BASE_BRANCH}}.
 
 # Card {{CARD_KEY}}: {{CARD_TITLE}}
 
