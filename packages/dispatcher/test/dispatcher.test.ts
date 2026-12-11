@@ -136,6 +136,7 @@ class FakeIntegration implements IntegrationBranches {
   /** What the next closing pushes return, in order; then every close pushes. */
   closings: (Closing | Error)[] = [];
   ensureFailure?: Error;
+  resetFailure?: Error;
 
   async ensure(name: string): Promise<void> {
     if (this.ensureFailure) throw this.ensureFailure;
@@ -145,6 +146,11 @@ class FakeIntegration implements IntegrationBranches {
   async refresh(name: string): Promise<string> {
     this.calls.push(`refresh ${name}`);
     return `origin/${name}`;
+  }
+
+  async reset(name: string): Promise<void> {
+    if (this.resetFailure) throw this.resetFailure;
+    this.calls.push(`reset ${name}`);
   }
 
   async land(name: string, branch: string): Promise<Landing> {
@@ -1719,7 +1725,7 @@ function finishedSpec(...subCards: Card[]): Card[] {
 }
 
 /** The card's `index`-th run, waiting for it to start: a rejected lease starts a new run on the same card. */
-async function nextRunFor(runner: ControlledRunner, cardId: string, index: number): Promise<{ finish(o: AgentOutcome): void }> {
+async function nextRunFor(runner: ControlledRunner, cardId: string, index: number): Promise<ControlledRunner["runs"][number]> {
   for (let wait = 0; wait < 200; wait++) {
     const run = runner.runsFor(cardId)[index];
     if (run) return run;
@@ -1728,8 +1734,14 @@ async function nextRunFor(runner: ControlledRunner, cardId: string, index: numbe
   throw new Error(`No run #${index} for card ${cardId}`);
 }
 
+/** Finishes the spec's closing reviewer, whose commits land, and returns the closing integrator it hands over to. */
+async function reviewed(runner: ControlledRunner, index = 0): Promise<ControlledRunner["runs"][number]> {
+  (await nextRunFor(runner, "9", index)).finish({ ...outcome("done", "Reviewed."), branch: "agent/men-9" });
+  return nextRunFor(runner, "9", index + 1);
+}
+
 describe("Closing a finished spec", () => {
-  it("starts a closing integrator run on the spec once every sub-card is done, on its integration branch", async () => {
+  it("starts a reviewer run on the spec's integration branch first, recorded as a run of the spec", async () => {
     const { publisher, integration } = publishing();
     const { base, runner, reader, dispatcher } = setup(
       finishedSpec(subCard("1", { state: "Done" }), subCard("2", { state: "Done" })),
@@ -1740,14 +1752,128 @@ describe("Closing a finished spec", () => {
     await dispatcher.tick();
 
     const run = runner.runFor("9");
-    expect(run.job.rule.role).toBe("integrator");
-    expect(run.job).toMatchObject({ branch: "agent/men-9", base: "origin/agent/men-9" });
-    expect(integration.calls).toContain("refresh agent/men-9");
+    expect(run.job.rule.role).toBe("reviewer");
+    expect(run.job.rule.promptFile).toMatch(/prompts\/reviewer\.md$/);
+    expect(run.job).toMatchObject({ branch: "agent/men-9", base: "origin/agent/men-9", promptArgs: { BASE_BRANCH: "origin/main" } });
+    // The reviewer starts from the fetched tip, never from what a previous closing left on the host's copy of the branch.
+    expect(integration.calls).toEqual(["refresh agent/men-9", "reset agent/men-9"]);
     expect(base.refreshes).toBe(1);
     const { run: record, timeline } = (await reader.readRun("acme/menu/MEN-9/1")) ?? { run: undefined, timeline: [] };
-    expect(record).toMatchObject({ role: "integrator", branch: "agent/men-9" });
+    expect(record).toMatchObject({ role: "reviewer", branch: "agent/men-9" });
     expect(record?.outcome).toBeUndefined();
-    expect(timeline.map((event) => event.text)).toContain("Closing the spec: integrating the branch onto origin/main");
+    expect(timeline.map((event) => event.text)).toContain("Closing the spec: reviewing its whole diff against origin/main");
+  });
+
+  it("starts the closing integrator only after the reviewer's commits are landed, as the spec's next run", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, reader, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
+    await dispatcher.tick();
+    integration.calls.length = 0;
+
+    runner.runFor("9").finish({ ...outcome("done", "Fixed two findings."), branch: "agent/men-9" });
+    const integrator = await nextRunFor(runner, "9", 1);
+
+    expect(integrator.job.rule.role).toBe("integrator");
+    expect(integrator.job.rule.promptFile).toMatch(/prompts\/integrator\.md$/);
+    expect(integrator.job).toMatchObject({ branch: "agent/men-9", base: "origin/agent/men-9", promptArgs: { BASE_BRANCH: "origin/main" } });
+    expect(integration.calls.slice(0, 3)).toEqual(["land agent/men-9 on agent/men-9", "refresh agent/men-9", "reset agent/men-9"]);
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(board.comments.at(-1)?.markdown).toContain("**Integrated into:** `agent/men-9`");
+    expect(board.comments.at(-1)?.markdown).toContain("Fixed two findings.");
+    const review = await reader.readRun("acme/menu/MEN-9/1");
+    expect(review?.run).toMatchObject({ role: "reviewer", outcome: "done", commits: ["fedcba9876543210"] });
+    expect(review?.timeline.map((event) => event.text)).toContain("Landed 1 commit(s) on agent/men-9");
+    const closing = await reader.readRun("acme/menu/MEN-9/2");
+    expect(closing?.run).toMatchObject({ role: "integrator", branch: "agent/men-9" });
+    expect(closing?.run.outcome).toBeUndefined();
+    expect(closing?.timeline.map((event) => event.text)).toContain("Closing the spec: integrating the branch onto origin/main");
+  });
+
+  it("moves the spec to Blocked when the reviewer reports blocked, and restarts closing from the reviewer from Ready", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(
+      finishedSpec(subCard("1", { state: "Done" })).map((c) => (c.id === "9" ? { ...c, labels: ["agent", "autopilot"] } : c)),
+      config(),
+      { publisher, integration },
+    );
+    await dispatcher.tick();
+    integration.calls.length = 0;
+
+    runner.runFor("9").finish({ ...outcome("blocked", "The spec contradicts itself on refunds."), branch: "agent/men-9" });
+    await dispatcher.idle();
+
+    expect(board.card(cardId("9")).state).toBe("Blocked");
+    expect(board.comments.at(-1)?.markdown).toContain("The spec contradicts itself on refunds.");
+    expect(integration.calls).toEqual([]);
+    expect(publisher.calls).toEqual([]);
+
+    await board.moveCard(cardId("9"), "Ready");
+    await dispatcher.tick(); // claims the spec back to In Progress
+    await dispatcher.tick(); // reconciles it: every sub-card is done, so closing restarts
+
+    expect(runner.runsFor("9").map((run) => run.job.rule.role)).toEqual(["reviewer", "reviewer"]);
+  });
+
+  it("moves the spec to Blocked when the reviewer crashes, without starting the integrator", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, reader, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    runner.runFor("9").crash(new Error("sandbox exploded"));
+    await dispatcher.idle();
+
+    expect(board.card(cardId("9")).state).toBe("Blocked");
+    expect(board.comments.at(-1)?.markdown).toContain("Closing reviewer failed: sandbox exploded");
+    expect(runner.runsFor("9")).toHaveLength(1);
+    expect((await reader.readRun("acme/menu/MEN-9/1"))?.run).toMatchObject({ role: "reviewer", outcome: "failed" });
+  });
+
+  it("hands a conflicting landing of the reviewer's commits to an integrator, then closes", async () => {
+    const { publisher, integration } = publishing();
+    integration.landings = [{ status: "conflict", files: ["src/orders.ts"] }, { status: "landed", commits: ["aaaaaaaaa111"] }];
+    const { board, runner, reader, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    runner.runFor("9").finish({ ...outcome("done"), branch: "agent/men-9" });
+    const resolving = await nextRunFor(runner, "9", 1);
+    expect(resolving.job.rule.promptFile).toMatch(/prompts\/integrator-sub-card\.md$/);
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    resolving.finish({ ...outcome("done", "Resolved."), branch: "agent/men-9" });
+    (await nextRunFor(runner, "9", 2)).finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(integration.calls.filter((call) => call.startsWith("land"))).toEqual(["land agent/men-9 on agent/men-9", "land agent/men-9 on agent/men-9"]);
+    expect(board.card(cardId("9")).state).toBe("In Review");
+    const runs = (await reader.listRuns()).filter((run) => run.cardKey === "MEN-9").sort((a, b) => a.n - b.n);
+    expect(runs.map((run) => run.role)).toEqual(["reviewer", "integrator", "integrator"]);
+  });
+
+  it("moves the spec to Blocked when landing the reviewer's commits fails, without starting the integrator", async () => {
+    const { publisher, integration } = publishing();
+    integration.landings = [new Error("fatal: unable to access the remote: Connection refused")];
+    const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    runner.runFor("9").finish({ ...outcome("done"), branch: "agent/men-9" });
+    await dispatcher.idle();
+
+    expect(board.card(cardId("9")).state).toBe("Blocked");
+    expect(board.comments.at(-1)?.markdown).toContain("Integration failed: fatal: unable to access the remote");
+    expect(runner.runsFor("9")).toHaveLength(1);
+    expect(publisher.calls).toEqual([]);
+  });
+
+  it("moves the spec to Blocked when the host's copy of the integration branch cannot be reset to its fetched tip", async () => {
+    const { publisher, integration } = publishing();
+    integration.resetFailure = new Error("fatal: cannot force update the branch 'agent/men-9' used by worktree");
+    const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
+
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    expect(runner.runsFor("9")).toEqual([]);
+    expect(board.card(cardId("9")).state).toBe("Blocked");
+    expect(board.comments.at(-1)?.markdown).toContain("Closing reviewer failed: fatal: cannot force update the branch");
   });
 
   it("waits for a free slot before starting the closing run", async () => {
@@ -1765,7 +1891,7 @@ describe("Closing a finished spec", () => {
     await dispatcher.idle();
     await dispatcher.tick();
 
-    expect(runner.runFor("9").job.rule.role).toBe("integrator");
+    expect(runner.runFor("9").job.rule.role).toBe("reviewer");
   });
 
   it("pushes the branch with a lease and opens the spec's pull request, moving it to In Review with the link", async () => {
@@ -1773,7 +1899,7 @@ describe("Closing a finished spec", () => {
     const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
     await dispatcher.tick();
 
-    runner.runFor("9").finish(outcome("done", "Rebased and green."));
+    (await reviewed(runner)).finish(outcome("done", "Rebased and green."));
     await dispatcher.idle();
 
     expect(integration.calls).toContain("close agent/men-9");
@@ -1789,11 +1915,11 @@ describe("Closing a finished spec", () => {
     const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
     await dispatcher.tick();
 
-    runner.runFor("9").finish(outcome("done"));
-    (await nextRunFor(runner, "9", 1)).finish(outcome("done"));
+    (await reviewed(runner)).finish(outcome("done"));
+    (await nextRunFor(runner, "9", 2)).finish(outcome("done"));
     await dispatcher.idle();
 
-    expect(runner.runsFor("9")).toHaveLength(2);
+    expect(runner.runsFor("9").map((run) => run.job.rule.role)).toEqual(["reviewer", "integrator", "integrator"]);
     expect(board.card(cardId("9")).state).toBe("In Review");
     expect(publisher.calls).toHaveLength(1);
   });
@@ -1803,7 +1929,7 @@ describe("Closing a finished spec", () => {
     const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
     await dispatcher.tick();
 
-    runner.runFor("9").crash(new Error("sandbox exploded"));
+    (await reviewed(runner)).crash(new Error("sandbox exploded"));
     await dispatcher.idle();
 
     expect(board.card(cardId("9")).state).toBe("Blocked");
@@ -1819,7 +1945,7 @@ describe("Closing a finished spec", () => {
     );
     await dispatcher.tick();
 
-    runner.runFor("9").finish(outcome("blocked", "Checks fail."));
+    (await reviewed(runner)).finish(outcome("blocked", "Checks fail."));
     await dispatcher.idle();
 
     expect(board.card(cardId("9")).state).toBe("Blocked");
@@ -1827,11 +1953,10 @@ describe("Closing a finished spec", () => {
 
     await board.moveCard(cardId("9"), "Ready");
     await dispatcher.tick(); // claims the spec back to In Progress
-    await dispatcher.tick(); // reconciles it: every sub-card is done, so closing restarts
+    await dispatcher.tick(); // reconciles it: every sub-card is done, so closing restarts from the reviewer
 
     expect(board.card(cardId("9")).state).toBe("In Progress");
-    expect(runner.runsFor("9")).toHaveLength(2);
-    expect(runner.runsFor("9")[1]?.job.rule.role).toBe("integrator");
+    expect(runner.runsFor("9").map((run) => run.job.rule.role)).toEqual(["reviewer", "integrator", "reviewer"]);
   });
 
   it("moves the spec to Blocked when the closing push fails, keeping the integrator's work", async () => {
@@ -1840,7 +1965,7 @@ describe("Closing a finished spec", () => {
     const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
     await dispatcher.tick();
 
-    runner.runFor("9").finish(outcome("done"));
+    (await reviewed(runner)).finish(outcome("done"));
     await dispatcher.idle();
 
     expect(board.card(cardId("9")).state).toBe("Blocked");
@@ -1853,7 +1978,7 @@ describe("Closing a finished spec", () => {
     const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
     await dispatcher.tick();
 
-    runner.runFor("9").finish(outcome("done"));
+    (await reviewed(runner)).finish(outcome("done"));
     await dispatcher.idle();
 
     expect(board.card(cardId("9")).state).toBe("Blocked");
