@@ -12,6 +12,13 @@ const REPO_INFO = `
     }
   }`;
 
+const FIND_PULL_REQUEST = `
+  query FindPullRequest($owner: String!, $name: String!, $headRefName: String!) {
+    repository(owner: $owner, name: $name) {
+      pullRequests(headRefName: $headRefName, states: OPEN, first: 1) { nodes { url } }
+    }
+  }`;
+
 const CREATE_PULL_REQUEST = `
   mutation CreatePullRequest($repoId: ID!, $baseRefName: String!, $headRefName: String!, $title: String!, $body: String!) {
     createPullRequest(input: {
@@ -76,6 +83,10 @@ export class GitHubPublisher implements Publisher {
 
   private async createPullRequest(card: Card, headRefName: string): Promise<string> {
     const repo = await this.repoInfo();
+    // Opening a pull request for a branch that already has one open returns it, so re-dispatching a card (or
+    // reopening a spec) updates its pull request instead of failing on a duplicate head branch.
+    const existing = await this.findPullRequest(headRefName);
+    if (existing) return existing;
     const partOf = `Part of ${this.cardReference(card)}`;
     const body = card.description ? `${card.description}\n\n${partOf}` : partOf;
     const data = await graphqlRequest<{ createPullRequest: { pullRequest: { url: string } } }>(
@@ -85,6 +96,16 @@ export class GitHubPublisher implements Publisher {
       { repoId: repo.id, baseRefName: repo.defaultBranchName, headRefName, title: card.title, body },
     );
     return data.createPullRequest.pullRequest.url;
+  }
+
+  private async findPullRequest(headRefName: string): Promise<string | null> {
+    const data = await graphqlRequest<{ repository: { pullRequests: { nodes: { url: string }[] } } }>(
+      this.fetch,
+      this.token,
+      FIND_PULL_REQUEST,
+      { owner: this.owner, name: this.repo, headRefName },
+    );
+    return data.repository.pullRequests.nodes[0]?.url ?? null;
   }
 
   private repoInfo(): Promise<{ id: string; defaultBranchName: string }> {

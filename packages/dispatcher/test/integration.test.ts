@@ -227,6 +227,35 @@ describe("integrationBranches", { timeout: 30_000 }, () => {
     expect(await git(host, "rev-parse", "agent/men-1")).toBe(subCardTip);
   });
 
+  it("closes a spec by pushing the integration branch with a lease against the pre-run tip", async () => {
+    const { origin, host } = await repositories();
+    const branches = branchesOf(host);
+    await branches.ensure("agent/men-9");
+    // The closing integrator's result: the integration branch, reworked on the host, from the pre-run tip.
+    await subCardBranch(host, "agent/men-9", await branches.refresh("agent/men-9"), { "orders.ts": "orders", "menu.ts": "menu" });
+    const before = await git(host, "rev-parse", "refs/remotes/origin/agent/men-9");
+
+    const closed = await branches.close("agent/men-9");
+
+    expect(closed).toEqual({ status: "pushed" });
+    expect(await git(host, "rev-parse", "refs/heads/agent/men-9")).not.toBe(before);
+    expect(await git(origin, "rev-parse", "refs/heads/agent/men-9")).toBe(await git(host, "rev-parse", "refs/heads/agent/men-9"));
+  });
+
+  it("refuses to close a branch whose remote moved since the pre-run fetch, and leaves it where it is", async () => {
+    const { origin, host, person } = await repositories();
+    const branches = branchesOf(host);
+    await branches.ensure("agent/men-9");
+    await branches.refresh("agent/men-9");
+    await subCardBranch(host, "agent/men-9", "origin/agent/men-9", { "orders.ts": "orders" });
+    const theirs = await pushFrom(person, "agent/men-9", "moved-meanwhile");
+
+    const closed = await branches.close("agent/men-9");
+
+    expect(closed).toEqual({ status: "lease-rejected" });
+    expect(await git(origin, "rev-parse", "refs/heads/agent/men-9")).toBe(theirs);
+  });
+
   it("lands two sub-cards finishing together, one after the other", async () => {
     const { origin, host } = await repositories();
     const branches = branchesOf(host);

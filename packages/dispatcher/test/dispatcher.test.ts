@@ -11,6 +11,7 @@ import {
   type AgentJob,
   type AgentOutcome,
   type AgentRunner,
+  type Closing,
   type IntegrationBranches,
   type Landing,
   type Logger,
@@ -108,6 +109,11 @@ class ControlledRunner implements AgentRunner {
     if (!found) throw new Error(`No run for card ${cardId}`);
     return found;
   }
+
+  /** Every run started for a card, in order: a closing restart starts a new run on the same card. */
+  runsFor(cardId: string) {
+    return this.runs.filter((entry) => entry.job.card.id === cardId);
+  }
 }
 
 /** A publisher recording what it was given, or failing with a set error. */
@@ -127,6 +133,8 @@ class FakeIntegration implements IntegrationBranches {
   readonly calls: string[] = [];
   /** What the next landings return, in order; then every landing lands with one commit. */
   landings: (Landing | Error)[] = [];
+  /** What the next closing pushes return, in order; then every close pushes. */
+  closings: (Closing | Error)[] = [];
   ensureFailure?: Error;
 
   async ensure(name: string): Promise<void> {
@@ -142,6 +150,13 @@ class FakeIntegration implements IntegrationBranches {
   async land(name: string, branch: string): Promise<Landing> {
     this.calls.push(`land ${branch} on ${name}`);
     const next = this.landings.shift() ?? { status: "landed", commits: ["fedcba9876543210"] };
+    if (next instanceof Error) throw next;
+    return next;
+  }
+
+  async close(name: string): Promise<Closing> {
+    this.calls.push(`close ${name}`);
+    const next = this.closings.shift() ?? { status: "pushed" };
     if (next instanceof Error) throw next;
     return next;
   }
@@ -1602,9 +1617,182 @@ describe("Sub-card on its spec's integration branch", () => {
     const move = vi.spyOn(board, "moveCard");
 
     await dispatcher.tick();
-
+    
     expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1", "2"]);
     expect(move.mock.calls.filter(([id]) => id === "9")).toEqual([["9", "In Progress"]]);
     expect(board.comments.filter((comment) => comment.cardId === "9")).toHaveLength(1);
+  });
+});
+
+/** A finished spec, waiting in its claim state with every sub-card done, and the closing setup it needs. */
+function finishedSpec(...subCards: Card[]): Card[] {
+  return specWith("In Progress", ...subCards);
+}
+
+/** The card's `index`-th run, waiting for it to start: a rejected lease starts a new run on the same card. */
+async function nextRunFor(runner: ControlledRunner, cardId: string, index: number): Promise<{ finish(o: AgentOutcome): void }> {
+  for (let wait = 0; wait < 200; wait++) {
+    const run = runner.runsFor(cardId)[index];
+    if (run) return run;
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  throw new Error(`No run #${index} for card ${cardId}`);
+}
+
+describe("Closing a finished spec", () => {
+  it("starts a closing integrator run on the spec once every sub-card is done, on its integration branch", async () => {
+    const { publisher, integration } = publishing();
+    const { base, runner, reader, dispatcher } = setup(
+      finishedSpec(subCard("1", { state: "Done" }), subCard("2", { state: "Done" })),
+      config(),
+      { publisher, integration },
+    );
+
+    await dispatcher.tick();
+
+    const run = runner.runFor("9");
+    expect(run.job.rule.role).toBe("integrator");
+    expect(run.job).toMatchObject({ branch: "agent/men-9", base: "origin/agent/men-9" });
+    expect(integration.calls).toContain("refresh agent/men-9");
+    expect(base.refreshes).toBe(1);
+    const { run: record, timeline } = (await reader.readRun("acme/menu/MEN-9/1")) ?? { run: undefined, timeline: [] };
+    expect(record).toMatchObject({ role: "integrator", branch: "agent/men-9" });
+    expect(record?.outcome).toBeUndefined();
+    expect(timeline.map((event) => event.text)).toContain("Closing the spec: integrating the branch onto origin/main");
+  });
+
+  it("waits for a free slot before starting the closing run", async () => {
+    const { publisher, integration } = publishing();
+    // One slot, taken by a standalone card: the finished spec waits until it frees.
+    const { runner, dispatcher } = setup([card("1"), ...finishedSpec(subCard("2", { state: "Done" }))], config({ maxConcurrent: 1 }), {
+      publisher,
+      integration,
+    });
+
+    await dispatcher.tick();
+    expect(runner.runs.some((run) => run.job.card.id === "9")).toBe(false);
+
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+    await dispatcher.tick();
+
+    expect(runner.runFor("9").job.rule.role).toBe("integrator");
+  });
+
+  it("pushes the branch with a lease and opens the spec's pull request, moving it to In Review with the link", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    runner.runFor("9").finish(outcome("done", "Rebased and green."));
+    await dispatcher.idle();
+
+    expect(integration.calls).toContain("close agent/men-9");
+    expect(publisher.calls.map((call) => call.card.id)).toEqual(["9"]);
+    expect(board.card(cardId("9")).state).toBe("In Review");
+    expect(board.comments.at(-1)?.markdown).toContain("https://github.com/Sy1v4in/psst/pull/9");
+    expect(board.comments.at(-1)?.markdown).toContain("Rebased and green.");
+  });
+
+  it("restarts the closing integrator from the new tip when the lease is rejected, within a bound", async () => {
+    const { publisher, integration } = publishing();
+    integration.closings = [{ status: "lease-rejected" }, { status: "pushed" }];
+    const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    runner.runFor("9").finish(outcome("done"));
+    (await nextRunFor(runner, "9", 1)).finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(runner.runsFor("9")).toHaveLength(2);
+    expect(board.card(cardId("9")).state).toBe("In Review");
+    expect(publisher.calls).toHaveLength(1);
+  });
+
+  it("moves the spec to Blocked when the closing integrator crashes", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    runner.runFor("9").crash(new Error("sandbox exploded"));
+    await dispatcher.idle();
+
+    expect(board.card(cardId("9")).state).toBe("Blocked");
+    expect(board.comments.at(-1)?.markdown).toContain("Closing integrator failed: sandbox exploded");
+  });
+
+  it("moves the spec to Blocked when the closing integrator reports blocked, and restarts closing from Ready", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(
+      finishedSpec(subCard("1", { state: "Done" })).map((c) => (c.id === "9" ? { ...c, labels: ["agent", "autopilot"] } : c)),
+      config(),
+      { publisher, integration },
+    );
+    await dispatcher.tick();
+
+    runner.runFor("9").finish(outcome("blocked", "Checks fail."));
+    await dispatcher.idle();
+
+    expect(board.card(cardId("9")).state).toBe("Blocked");
+    expect(board.comments.at(-1)?.markdown).toContain("Checks fail.");
+
+    await board.moveCard(cardId("9"), "Ready");
+    await dispatcher.tick(); // claims the spec back to In Progress
+    await dispatcher.tick(); // reconciles it: every sub-card is done, so closing restarts
+
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(runner.runsFor("9")).toHaveLength(2);
+    expect(runner.runsFor("9")[1]?.job.rule.role).toBe("integrator");
+  });
+
+  it("moves the spec to Blocked when the closing push fails, keeping the integrator's work", async () => {
+    const { publisher, integration } = publishing();
+    integration.closings = [new Error("fatal: unable to access the remote: Connection refused")];
+    const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    runner.runFor("9").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(board.card(cardId("9")).state).toBe("Blocked");
+    expect(board.comments.at(-1)?.markdown).toContain("Closing push failed");
+  });
+
+  it("moves the spec to Blocked when publishing the pull request fails", async () => {
+    const { publisher, integration } = publishing();
+    publisher.failWith = new Error("graphql: rate limited");
+    const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    runner.runFor("9").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(board.card(cardId("9")).state).toBe("Blocked");
+    expect(board.comments.at(-1)?.markdown).toContain("Publishing failed");
+  });
+
+  it("moves a spec whose latest closing run was interrupted to Blocked as a stale claim", async () => {
+    const { publisher, integration } = publishing();
+    const dir = recordsDir();
+    const writer = new RecordsWriter({ dir });
+    const { board, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration, writer });
+    // A previous dispatcher died mid-close, leaving an open closing run that the startup sweep closed as interrupted.
+    await writer.openRun({
+      repository: "acme/menu" as Repository,
+      cardKey: "MEN-9" as CardKey,
+      cardTitle: "Card 9",
+      boardId: BOARD_ID,
+      role: "integrator",
+      harness: "claude",
+      model: "sonnet",
+      target: "local",
+      branch: "agent/men-9",
+    });
+    await writer.closeOpenRuns(BOARD_ID);
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("9")).state).toBe("Blocked");
+    expect(board.comments.at(-1)?.markdown).toContain("Move the card back to \"Ready\"");
   });
 });

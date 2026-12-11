@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import {
   type BoardId,
   type CardKey,
@@ -64,6 +65,9 @@ export interface Publisher {
 /** How landing a sub-card's branch on its integration branch went: pushed with its rebased commits, or conflicting. */
 export type Landing = { status: "landed"; commits: string[] } | { status: "conflict"; files: string[] };
 
+/** How closing a spec's branch went: pushed, or the lease was rejected because the remote moved. */
+export type Closing = { status: "pushed" } | { status: "lease-rejected" };
+
 /**
  * A spec's integration branch on the repository's remote (ADR 0009), worked on host-side without ever touching the
  * branch checked out in the host repository. Absent when the repository does not publish.
@@ -75,6 +79,12 @@ export interface IntegrationBranches {
   refresh(name: string): Promise<string>;
   /** Rebases `branch` onto the fetched tip of the integration branch `name` and pushes it there fast-forward. */
   land(name: string, branch: string): Promise<Landing>;
+  /**
+   * Pushes the integration branch with `--force-with-lease` against the tip fetched before the closing integrator
+   * ran (still in the remote-tracking ref, which the run never refreshes). `lease-rejected` when the remote moved:
+   * the caller restarts the integrator from the new tip. Any other push failure is thrown.
+   */
+  close(name: string): Promise<Closing>;
 }
 
 export type Logger = Pick<Console, "info" | "warn" | "error">;
@@ -97,6 +107,9 @@ export type DispatcherOptions = {
   integration?: IntegrationBranches;
   log?: Logger;
 };
+
+/** How many closing integrator attempts run before a spec is blocked, when the integration branch keeps moving. */
+const CLOSING_ATTEMPTS = 3;
 
 /** How a run ends on its card, decided before the board is touched: its closing, its last comment and where it goes. */
 type RunEnding = { closing: RunClosing; comment: string; label: string; next: string };
@@ -192,9 +205,18 @@ export class Dispatcher {
       try {
         const claimedBy = this.ruleByClaim.get(card.state);
         if (claimedBy) {
-          // A spec in its claim state is never a stale claim: no agent is handed a spec, and it stays live
-          // while any of its sub-cards is not done (chaining and closing come in later tickets).
-          if (!card.hasSubCards) await this.staleClaim(card, claimedBy);
+          if (!card.hasSubCards) {
+            await this.staleClaim(card, claimedBy);
+            continue;
+          }
+          // A spec in its claim state is reconciled every tick: it stays live while any sub-card is not done,
+          // and once every sub-card is done and no closing run is alive, closing starts. Unless the spec's latest
+          // closing run was interrupted: then it is a stale claim, moved to Blocked, and only a human restarting it.
+          try {
+            await this.reconcileSpec(card, claimedBy);
+          } catch (error) {
+            this.log.error(`${card.key}: ${describe(error)}`);
+          }
           continue;
         }
         const rule = this.ruleByTrigger.get(card.state);
@@ -387,6 +409,140 @@ export class Dispatcher {
       this.log.warn(`${card.key}: could not announce the spec: ${describe(error)}`);
     }
     this.log.info(`${card.key}: spec -> "${rule.claim}" (no builder)`);
+  }
+
+  /**
+   * Reconciles a spec in its claim state, once per tick. While any sub-card is not done the spec stays live, never
+   * a stale claim. Once every sub-card is done, closing starts unless the spec's latest closing run was interrupted:
+   * a restart never resumes closing on its own, so the spec is a stale claim, moved to Blocked (ADR 0002). A closing
+   * run already alive was skipped by the tick's running-cards check.
+   */
+  private async reconcileSpec(card: Card, rule: Rule): Promise<void> {
+    const subCards = await this.board.subCards(card.id);
+    if (subCards.some((sub) => sub.state !== this.config.doneState)) return;
+    const latest = await this.records.latestRun(card.repository, card.key);
+    if (latest?.outcome === "interrupted") {
+      await this.staleClaim(card, rule);
+      return;
+    }
+    if (this.running.size >= this.config.maxConcurrent) return; // waits for a slot like any run
+    if (!this.integration || !this.publisher) return; // specs only reach here on a publishing repository
+    await this.startClosing(card, rule, this.integration);
+  }
+
+  /**
+   * Starts the closing integrator run on the spec: it works on the integration branch from the fetched base, and is
+   * recorded as a run of the spec with the integrator role. It takes a slot like any run; a failed branch fetch
+   * leaves the spec in its claim state for the next tick.
+   */
+  private async startClosing(card: Card, rule: Rule, integration: IntegrationBranches): Promise<void> {
+    const integrator = closingRule(rule);
+    const name = integrationBranchOf(card);
+    // The integration branch is the integrator's starting point (fetched now) and the lease's expected tip at close.
+    await integration.refresh(name);
+    await this.refreshBase();
+    const job: RunningJob = {
+      card,
+      rule: integrator,
+      target: "local",
+      branch: name,
+      base: `origin/${name}`,
+      controller: new AbortController(),
+      finishing: false,
+      done: Promise.resolve(),
+    };
+    this.running.set(card.id, job);
+    job.run = await this.openRun(job);
+    await this.record(job, "claim", `Closing the spec: integrating the branch onto ${this.base.ref}`);
+    try {
+      await this.commentOnRun(job, formatClosingStarted(), '"Closing started"');
+    } catch (error) {
+      this.log.warn(`${card.key}: could not announce closing: ${describe(error)}`);
+    }
+    this.log.info(`${card.key}: closing -> ${integrator.role} agent (${integrator.harness}, local sandbox)`);
+    job.done = this.executeClosing(job, integration);
+  }
+
+  /**
+   * Runs the closing integrator to completion: each attempt works the integration branch, then the host closes it
+   * with a lease push and opens the spec's pull request. A rejected lease restarts the integrator from the new tip,
+   * within a bound; an integrator `blocked` or crash, or a push or publish failure, moves the spec to Blocked.
+   */
+  private async executeClosing(job: RunningJob, integration: IntegrationBranches): Promise<void> {
+    const { card, rule, target, branch, run } = job;
+    const name = integrationBranchOf(card);
+    let closing: RunClosing | undefined;
+    try {
+      for (let attempt = 0; attempt < CLOSING_ATTEMPTS; attempt++) {
+        await integration.refresh(name); // the pre-run tip this attempt works from and the lease expects at close
+        let outcome: AgentOutcome;
+        try {
+          outcome = await this.runner.run({ card, rule, target, branch, base: `origin/${name}`, run }, job.controller.signal);
+        } catch (error) {
+          job.finishing = true;
+          const { signal } = job.controller;
+          const ended = signal.aborted
+            ? ({ outcome: "stopped", summary: `Agent stopped: ${describe(signal.reason)}` } as const)
+            : ({ outcome: "failed", summary: `Closing integrator failed: ${describe(error)}` } as const);
+          closing = ended;
+          await this.reportFailure(job, ended);
+          return;
+        }
+        job.finishing = true;
+        await this.record(job, "outcome", `Closing integrator reported ${outcome.status}`);
+        if (outcome.status === "blocked") {
+          closing = { outcome: "blocked", branch, commits: outcome.commits, summary: outcome.summary };
+          await this.commentOnRun(job, formatOutcome(outcome), "the agent's report");
+          await this.moveRun(job, rule.failure);
+          return;
+        }
+        let closed: Closing;
+        try {
+          closed = await integration.close(name);
+        } catch (error) {
+          const failed = `Closing push failed: ${describe(error)}`;
+          closing = { outcome: "failed", branch, summary: failed };
+          await this.record(job, "publish", failed);
+          await this.commentOnRun(job, failed, '"Closing failed"');
+          await this.moveRun(job, rule.failure);
+          return;
+        }
+        if (closed.status === "lease-rejected") {
+          // Someone pushed to the branch while the integrator ran: restart it from the new tip, within the bound.
+          this.log.warn(`${card.key}: closing lease rejected, restarting the integrator (${attempt + 1}/${CLOSING_ATTEMPTS})`);
+          continue;
+        }
+        let prUrl: string | null = null;
+        if (this.publisher) {
+          try {
+            prUrl = (await this.publisher.publish(card, outcome))?.url ?? null;
+          } catch (error) {
+            const failed = `Publishing failed: ${describe(error)}`;
+            closing = { outcome: "failed", ...outcome, summary: failed };
+            await this.record(job, "publish", failed);
+            await this.commentOnRun(job, failed, '"Publishing failed"');
+            await this.moveRun(job, rule.failure);
+            return;
+          }
+          if (prUrl) await this.record(job, "publish", `Published ${prUrl}`);
+        }
+        closing = { outcome: "done", ...outcome, pullRequestUrl: prUrl ?? undefined };
+        await this.commentOnRun(job, formatOutcome(outcome, { pullRequestUrl: prUrl }), "the agent's report");
+        await this.moveRun(job, rule.success);
+        this.log.info(`${card.key}: closing ${rule.role} ${outcome.status} -> "${rule.success}"`);
+        return;
+      }
+      const failed = `Closing failed: the integration branch ${name} kept moving under ${CLOSING_ATTEMPTS} integrator runs`;
+      closing = { outcome: "failed", branch, summary: failed };
+      await this.commentOnRun(job, failed, '"Closing failed"');
+      await this.moveRun(job, rule.failure);
+    } catch (boardError) {
+      // The card stays in its claim state; a later tick turns it into a stale claim.
+      this.log.error(`${card.key}: could not update the card: ${describe(boardError)}`);
+    } finally {
+      if (closing) await this.closeRun(job, closing);
+      this.running.delete(card.id);
+    }
   }
 
   /**
@@ -662,6 +818,21 @@ function formatRunStarted(runId: RunId | undefined, driver: string, target: Sand
 /** A spec's claim names no driver and no sandbox: no agent is handed a spec, so there is nothing to announce but it started. */
 function formatSpecStarted(card: Pick<Card, "key">, claim: string): string {
   return `**Spec started:** \`${card.key}\` -> \`${claim}\`\nThis card has sub-cards and is never built as a unit; its sub-cards carry the work.`;
+}
+
+/** A spec's closing integrator announces what it is about to do, in its "Run started"-like comment. */
+function formatClosingStarted(): string {
+  return "**Closing started:** integrating the branch onto the base, then opening the spec's pull request.";
+}
+
+/** The closing integrator shares the spec's rule, under its own role and prompt, running on the local sandbox. */
+function closingRule(rule: Rule): Rule {
+  return { ...rule, role: "integrator", promptFile: integratorPromptPath() };
+}
+
+/** The closing integrator's prompt, in this package, as the builder's is. */
+function integratorPromptPath(): string {
+  return fileURLToPath(new URL("../prompts/integrator.md", import.meta.url));
 }
 
 function verdictOn(card: Card, verdict: CardVerdict["verdict"], details: Pick<CardVerdict, "reason" | "runId">): CardVerdict {

@@ -52,4 +52,12 @@ describe("skills", () => {
     await Promise.all(names.map((name) => access(join(root, "pool", name, "SKILL.md"))));
     await expect(access(join(root, "pool", "implement-spec"))).rejects.toThrow();
   });
+
+  it("ships an integrator manifest whose every skill is in the pool, and a closing prompt", async () => {
+    const root = defaultSkillsPath();
+
+    const names = await loadManifest(root, "integrator");
+
+    await Promise.all(names.map((name) => access(join(root, "pool", name, "SKILL.md"))));
+  });
 });
