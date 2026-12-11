@@ -1,8 +1,30 @@
 import type { CardKey, IgnoredReason as VerdictIgnoredReason, Repository } from "@baton/dispatcher-records";
+import type { SandboxTarget } from "./rules.ts";
 
 /** A card as its board's adapter identifies it: an opaque id (a GitHub issue id, a Linear issue id), never read here. */
 export type CardId = string & { readonly __brand: "CardId" };
 
+/** A card that must be `Done` before this card can start, as its board reports it. */
+export type Blocker = { key: CardKey; state: string };
+
+/**
+ * A card's parent spec, as the board reports it: the spec's id, key and current state, and what it needs, so that a
+ * sub-card's mode is read at its claim without another read of the board.
+ */
+export type Parent = {
+  id: CardId;
+  key: CardKey;
+  state: string;
+  /** The team handed the spec to agents. */
+  delegated: boolean;
+  /** The spec chains its sub-cards. */
+  autopilot: boolean;
+};
+
+/**
+ * A card says what it needs, never its labels: a label is only how a board expresses a need, and the board's adapter
+ * is the only code that reads labels.
+ */
 export type Card = {
   id: CardId;
   /** Human-readable key shown on the board, e.g. "MEN-123" or "12". Used to name branches. */
@@ -12,26 +34,47 @@ export type Card = {
   title: string;
   description: string;
   state: string;
-  labels: string[];
+  /** The team handed the card to agents (the delegation label): the dispatcher touches only delegated cards. */
+  delegated: boolean;
+  /** The spec chains its sub-cards (the autopilot label). */
+  autopilot: boolean;
+  /** The sandbox the card runs in (the cloud label). */
+  target: SandboxTarget;
   url?: string;
+  /** The cards, with their current state, that must be `Done` before this one can start. */
+  blockedBy: Blocker[];
+  /** The spec this card belongs to, when it is a sub-card. A spec is recognized by its structure, never by a label. */
+  parent?: Parent;
+  /** Whether the card has sub-cards of its own: then it is a spec, whatever its needs. */
+  hasSubCards: boolean;
 };
 
 export type CardQuery = {
   /** States the dispatcher dispatches from: every card in them is returned, dispatchable or ignored. */
   triggerStates: string[];
-  /** States the dispatcher's agents work in: only label-gated cards of the board's repository are returned. */
+  /** States the dispatcher's agents work in: only delegated cards of the board's repository are returned. */
   claimStates: string[];
-  /** The label gate. When set, a card without it is never dispatched. */
-  label?: string;
-  /** The ids of the cards the dispatcher's agents work on: the listing says where each one went once it no longer qualifies. */
+  /**
+   * The ids of the cards the dispatcher's agents work on, and of the specs of those that are sub-cards: the listing
+   * says where each one went once it no longer qualifies.
+   */
   running?: CardId[];
 };
 
 /**
  * The conditions of the dispatch predicate a board can judge. When several fail, the first one in this order is
- * named: the label gate, then the repository, then the ownership markers, the dispatcher's `Driver` before the assignee.
+ * named: delegation, then the repository, then the ownership markers, the dispatcher's `Driver` before the assignee.
+ * The dispatcher's own reasons -- the sandbox target, the open blockers and the spec structure -- are judged after it,
+ * never here.
  */
-export type IgnoredReason = Exclude<VerdictIgnoredReason, "sandbox target not supported by the rule's harness">;
+export type IgnoredReason = Exclude<
+  VerdictIgnoredReason,
+  | "sandbox target not supported by the rule's harness"
+  | "open blocker"
+  | "nested spec"
+  | "spec without autopilot"
+  | "publishing disabled"
+>;
 
 /** A trigger-state card the dispatcher must not take, and the condition it misses. */
 export type IgnoredCard = Card & { reason: IgnoredReason };
@@ -42,7 +85,7 @@ export type CardListing = {
   ignored: IgnoredCard[];
   /**
    * The running cards (`CardQuery.running`) found neither in `cards` nor in `ignored`, as they are now: moved to a
-   * state the dispatcher does not watch, or stripped of the label gate in their claim state. A card the board no
+   * state the dispatcher does not watch, or no longer delegated in their claim state. A card the board no
    * longer has (deleted, removed from the project) is not in it.
    */
   departed: Card[];
@@ -69,4 +112,6 @@ export interface Board {
    * Boards without ownership markers omit it and the dispatcher skips it.
    */
   claim?(cardId: CardId, driver: string): Promise<void>;
+  /** A spec's sub-cards, in every state, delegated or not. */
+  subCards(cardId: CardId): Promise<Card[]>;
 }

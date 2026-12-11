@@ -105,11 +105,15 @@ export type WaitingReason = z.infer<typeof waitingReasonSchema>;
 
 /** The condition of the dispatch predicate an ignored card misses: the board's four, then the dispatcher's own. */
 const ignoredReasonSchema = z.enum([
-  "no label gate",
+  "not delegated",
   "unwatched repository",
   "Driver present",
   "assignee present",
   "sandbox target not supported by the rule's harness",
+  "open blocker",
+  "nested spec",
+  "spec without autopilot",
+  "publishing disabled",
 ]);
 export type IgnoredReason = z.infer<typeof ignoredReasonSchema>;
 

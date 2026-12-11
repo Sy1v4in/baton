@@ -1,5 +1,6 @@
 import type { BoardId, Repository } from "@baton/dispatcher-records";
 import type { Board, Card } from "../board.ts";
+import type { NeedLabels } from "./labels.ts";
 
 /** The kanbans a dispatcher can watch (`BOARD`). */
 export type BoardName = "linear" | "github";
@@ -17,8 +18,13 @@ export type ConfiguredBoard = {
   id: BoardId;
   /** How the startup log names the board. */
   description: string;
-  /** The board's own defaults: the rule state names match its Status options, the label applies when `AGENT_LABEL` is unset. */
-  defaults: { claim: string; success: string; label: string };
+  /**
+   * The board's own defaults: the rule state names match its Status options, `done` is the state a blocker must reach
+   * and `backlog` the only state autopilot promotes a sub-card from.
+   */
+  defaults: { claim: string; success: string; done: string; backlog: string };
+  /** The labels its cards express their needs with; the delegation label defaults to the board's own when `AGENT_LABEL` is unset. */
+  labels: NeedLabels;
   /** How a pull request names the card so the board links the two: `#12` on GitHub, `MEN-123` on Linear. */
   cardReference(card: Card): string;
   /** Resolves the repository from the host checkout at `repoPath` when the board names none, then builds the adapter. */

@@ -13,9 +13,13 @@ function card(number = 7): Card {
     title: "Build the thing",
     description: "Details",
     state: "Ready",
-    labels: ["ready-for-agent"],
+    delegated: true,
+    autopilot: false,
+    target: "local",
     url: `https://github.com/Sy1v4in/psst/issues/${number}`,
     repository: "Sy1v4in/psst" as Repository,
+    blockedBy: [],
+    hasSubCards: false,
   };
 }
 
@@ -28,6 +32,10 @@ const outcome = {
 
 const repoId = { data: { repository: { id: "R_psst", defaultBranchRef: { name: "main" } } } };
 const pullRequest = { data: { createPullRequest: { pullRequest: { id: "PR_1", url: "https://github.com/Sy1v4in/psst/pull/9", number: 9 } } } };
+const noPullRequest = { data: { repository: { pullRequests: { nodes: [] } } } };
+const openPullRequest = {
+  data: { repository: { pullRequests: { nodes: [{ url: "https://github.com/Sy1v4in/psst/pull/42" }] } } },
+};
 
 function fakeGitHub(answers: Record<string, unknown[]>) {
   const calls: Call[] = [];
@@ -62,7 +70,7 @@ function publisher(overrides: {
   cardReference?: (card: Card) => string;
 } = {}) {
   const git = overrides.git ?? stubGit(["ok"]);
-  const { calls, fetch } = fakeGitHub({ RepoInfo: [repoId], CreatePullRequest: [pullRequest] });
+  const { calls, fetch } = fakeGitHub({ RepoInfo: [repoId], FindPullRequest: [noPullRequest], CreatePullRequest: [pullRequest] });
   const sleeps: number[] = [];
   const p = new GitHubPublisher({
     token: "ghp_test",
@@ -126,6 +134,28 @@ describe("GitHubPublisher", () => {
 
     const create = calls.find((call) => call.query.includes("CreatePullRequest"));
     expect(create?.variables.body).toBe("Details\n\nPart of MEN-7");
+  });
+
+  it("returns the pull request already open for the branch instead of creating another", async () => {
+    const git = stubGit(["ok"]);
+    const { calls, fetch } = fakeGitHub({ RepoInfo: [repoId], FindPullRequest: [openPullRequest] });
+    const p = new GitHubPublisher({
+      token: "ghp_test",
+      owner: "Sy1v4in",
+      repo: "psst",
+      repoPath: "/repo",
+      cardReference: issueReference,
+      fetch,
+      runGit: git.runGit,
+      sleep: async () => {},
+    });
+
+    const result = await p.publish(card(), outcome);
+
+    expect(result).toEqual({ url: "https://github.com/Sy1v4in/psst/pull/42" });
+    expect(calls.some((call) => call.query.includes("CreatePullRequest"))).toBe(false);
+    const find = calls.find((call) => call.query.includes("FindPullRequest"));
+    expect(find?.variables).toEqual({ owner: "Sy1v4in", name: "psst", headRefName: "agent/7" });
   });
 });
 
