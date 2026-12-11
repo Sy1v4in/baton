@@ -1480,7 +1480,11 @@ describe("Sub-card on its spec's integration branch", () => {
 
     await dispatcher.tick();
 
-    expect(runner.runFor("1").job).toMatchObject({ branch: "agent/men-12", base: "origin/agent/men-9" });
+    expect(runner.runFor("1").job).toMatchObject({
+      branch: "agent/men-12",
+      base: "origin/agent/men-9",
+      promptArgs: { BASE_BRANCH: "origin/agent/men-9" },
+    });
     expect(runner.runFor("1").refreshesBefore).toBe(1);
     expect(base.refreshes).toBe(1);
     expect(integration.calls).toEqual(["ensure agent/men-9", "refresh agent/men-9"]);

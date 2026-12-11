@@ -799,7 +799,9 @@ export class Dispatcher {
     try {
       let outcome: AgentOutcome;
       try {
-        outcome = await this.runner.run({ card, rule, target, branch, base, run }, job.controller.signal);
+        // Sandcastle's TARGET_BRANCH is the host's checked-out branch: the run's own base is passed instead.
+        const promptArgs = { BASE_BRANCH: base };
+        outcome = await this.runner.run({ card, rule, target, branch, base, run, promptArgs }, job.controller.signal);
       } catch (error) {
         job.finishing = true;
         const ended = endedWithoutReport(job.controller.signal, error, "Agent");
