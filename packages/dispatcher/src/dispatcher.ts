@@ -61,6 +61,22 @@ export interface Publisher {
   publish(card: Card, outcome: AgentOutcome): Promise<{ url: string } | null>;
 }
 
+/** How landing a sub-card's branch on its integration branch went: pushed with its rebased commits, or conflicting. */
+export type Landing = { status: "landed"; commits: string[] } | { status: "conflict"; files: string[] };
+
+/**
+ * A spec's integration branch on the repository's remote (ADR 0009), worked on host-side without ever touching the
+ * branch checked out in the host repository. Absent when the repository does not publish.
+ */
+export interface IntegrationBranches {
+  /** Creates the branch on the remote from the fetched base when it is missing; an existing one is kept as is. */
+  ensure(name: string): Promise<void>;
+  /** Fetches the branch, and returns the ref a sub-card forks from. */
+  refresh(name: string): Promise<string>;
+  /** Rebases `branch` onto the fetched tip of the integration branch `name` and pushes it there fast-forward. */
+  land(name: string, branch: string): Promise<Landing>;
+}
+
 export type Logger = Pick<Console, "info" | "warn" | "error">;
 
 export type DispatcherOptions = {
@@ -77,8 +93,13 @@ export type DispatcherOptions = {
   /** The dashboard's base URL (`DASHBOARD_URL`). When set, every comment about a run ends with a link to its page. */
   dashboardUrl?: string;
   publisher?: Publisher;
+  /** The integration branches sub-cards build on; with the publisher, what lets specs and sub-cards run at all. */
+  integration?: IntegrationBranches;
   log?: Logger;
 };
+
+/** How a run ends on its card, decided before the board is touched: its closing, its last comment and where it goes. */
+type RunEnding = { closing: RunClosing; comment: string; label: string; next: string };
 
 /** A started run: its card as claimed, whose key and title name the run in the dispatcher status. */
 type RunningJob = Omit<AgentJob, "run"> & {
@@ -109,6 +130,7 @@ export class Dispatcher {
   private readonly base: BaseRef;
   private readonly runner: AgentRunner;
   private readonly publisher: Publisher | undefined;
+  private readonly integration: IntegrationBranches | undefined;
   private readonly config: DispatcherConfig;
   private readonly records: RecordsWriter;
   private readonly boardId: BoardId;
@@ -128,6 +150,7 @@ export class Dispatcher {
     this.pollIntervalMs = options.pollIntervalMs;
     this.dashboardUrl = options.dashboardUrl;
     this.publisher = options.publisher;
+    this.integration = options.integration;
     this.log = options.log ?? console;
     this.ruleByTrigger = new Map(config.rules.map((rule) => [rule.trigger, rule]));
     this.ruleByClaim = new Map(config.rules.map((rule) => [rule.claim, rule]));
@@ -157,6 +180,8 @@ export class Dispatcher {
 
     // Shared by every start of this tick, and only made when one happens: an idle tick never reaches the remote.
     let baseRefreshed: Promise<void> | undefined;
+    // The specs this tick moved to their claim state: the listing still shows them where they were.
+    const claimedSpecs = new Set<CardId>();
     const waiting: CardVerdict[] = [];
     const ignored: CardVerdict[] = listing.ignored
       // A running card the board now ignores is being stopped: it stays a running card until its agent is gone.
@@ -191,7 +216,7 @@ export class Dispatcher {
           ignored.push(verdictOn(card, "ignored", { reason: SPEC_WITHOUT_AUTOPILOT }));
           continue;
         }
-        if ((card.hasSubCards || card.parent !== undefined) && this.publisher === undefined) {
+        if ((card.hasSubCards || card.parent !== undefined) && (this.publisher === undefined || this.integration === undefined)) {
           ignored.push(verdictOn(card, "ignored", { reason: PUBLISHING_DISABLED }));
           continue;
         }
@@ -222,8 +247,31 @@ export class Dispatcher {
           waiting.push(verdictOn(card, "waiting", { reason: "base fetch failing" }));
           throw error;
         }
+        // A sub-card reaches here only on a publishing repository: it forks from its spec's integration branch,
+        // created when missing and fetched now, and its spec is claimed first, so a failure leaves it waiting.
+        let base = this.base.ref;
+        if (card.parent !== undefined && this.integration !== undefined) {
+          const integrationBranch = integrationBranchOf(card.parent);
+          try {
+            await this.integration.ensure(integrationBranch);
+            base = await this.integration.refresh(integrationBranch);
+          } catch (error) {
+            // The integration branch is the sub-card's fetched base (ADR 0009): it waits as any card on a failing fetch.
+            waiting.push(verdictOn(card, "waiting", { reason: "base fetch failing" }));
+            throw error;
+          }
+          if (card.parent.state !== rule.claim && !claimedSpecs.has(card.parent.id)) {
+            try {
+              await this.claimSpec(card.parent, rule);
+              claimedSpecs.add(card.parent.id);
+            } catch (error) {
+              waiting.push(verdictOn(card, "waiting", { reason: `claim failed: ${firstLine(describe(error))}` }));
+              throw error;
+            }
+          }
+        }
         try {
-          await this.start(card, rule, target);
+          await this.start(card, rule, target, base);
         } catch (error) {
           // Still in its trigger state, and retried next tick: it waits, for a board that accepts the claim.
           waiting.push(verdictOn(card, "waiting", { reason: `claim failed: ${firstLine(describe(error))}` }));
@@ -326,10 +374,11 @@ export class Dispatcher {
   }
 
   /**
-   * Claims a spec from its trigger state: moves it to its claim state and announces it, without ownership
-   * markers and without a builder. No agent is handed a spec, so there is no assignee and no Driver to set.
+   * Claims a spec, from its trigger state or when one of its sub-cards is claimed: moves it to its claim state and
+   * announces it, without ownership markers and without a builder. No agent is handed a spec, so there is no
+   * assignee and no Driver to set.
    */
-  private async claimSpec(card: Card, rule: Rule): Promise<void> {
+  private async claimSpec(card: Pick<Card, "id" | "key">, rule: Rule): Promise<void> {
     await this.board.moveCard(card.id, rule.claim);
     try {
       await this.board.comment(card.id, formatSpecStarted(card, rule.claim), rule.role);
@@ -337,7 +386,7 @@ export class Dispatcher {
       // Like the ownership markers, the announcement must not lose the claim.
       this.log.warn(`${card.key}: could not announce the spec: ${describe(error)}`);
     }
-    this.log.info(`${card.key}: spec "${rule.trigger}" -> "${rule.claim}" (no builder)`);
+    this.log.info(`${card.key}: spec -> "${rule.claim}" (no builder)`);
   }
 
   /**
@@ -375,13 +424,13 @@ export class Dispatcher {
     return `\n\n[Open the run](${this.dashboardUrl.replace(/\/+$/, "")}${runPath(runId)})`;
   }
 
-  private async start(card: Card, rule: Rule, target: SandboxTarget): Promise<void> {
+  private async start(card: Card, rule: Rule, target: SandboxTarget, base: string): Promise<void> {
     const job: RunningJob = {
       card,
       rule,
       target,
       branch: branchFor(card.key),
-      base: this.base.ref,
+      base,
       controller: new AbortController(),
       finishing: false,
       done: Promise.resolve(),
@@ -458,6 +507,15 @@ export class Dispatcher {
       await this.record(job, "outcome", `Agent reported ${outcome.status}`);
       const report = { branch: outcome.branch, commits: outcome.commits, summary: outcome.summary };
       const success = outcome.status === "done";
+      if (success && card.parent !== undefined && this.integration !== undefined) {
+        // A sub-card is integrated, not published: its spec gets the only pull request.
+        const landed = await this.land(job, outcome, integrationBranchOf(card.parent), this.integration);
+        closing = landed.closing;
+        await this.commentOnRun(job, landed.comment, landed.label);
+        await this.moveRun(job, landed.next);
+        this.log.info(`${card.key}: ${rule.role} ${outcome.status} -> "${landed.next}"`);
+        return;
+      }
       let prUrl: string | null = null;
       if (success && this.publisher) {
         try {
@@ -476,7 +534,7 @@ export class Dispatcher {
       }
       closing = { outcome: outcome.status, ...report, pullRequestUrl: prUrl ?? undefined };
       const next = success ? rule.success : rule.failure;
-      await this.commentOnRun(job, formatOutcome(outcome, prUrl), "the agent's report");
+      await this.commentOnRun(job, formatOutcome(outcome, { pullRequestUrl: prUrl }), "the agent's report");
       await this.moveRun(job, next);
       this.log.info(`${card.key}: ${rule.role} ${outcome.status} -> "${next}"`);
     } catch (boardError) {
@@ -486,6 +544,54 @@ export class Dispatcher {
       if (closing) await this.closeRun(job, closing);
       this.running.delete(card.id);
     }
+  }
+
+  /**
+   * Lands a done sub-card's branch on its spec's integration branch, and decides how its run closes and where it
+   * goes before the board is touched: integrated, it is done; a conflict or a failed landing blocks it, its work kept
+   * on its branch and never re-run.
+   */
+  private async land(
+    job: RunningJob,
+    outcome: AgentOutcome,
+    integrationBranch: string,
+    integration: IntegrationBranches,
+  ): Promise<RunEnding> {
+    const report = { branch: outcome.branch, commits: outcome.commits, summary: outcome.summary };
+    let landing: Landing;
+    try {
+      landing = await integration.land(integrationBranch, outcome.branch);
+    } catch (error) {
+      return this.integrationFailed(job, report, describe(error));
+    }
+    if (landing.status === "conflict") {
+      const files = landing.files.map((file) => `\`${file}\``).join(", ");
+      return this.integrationFailed(job, report, `rebasing \`${outcome.branch}\` onto \`${integrationBranch}\` conflicts in ${files}`);
+    }
+    await this.record(job, "publish", `Landed ${landing.commits.length} commit(s) on ${integrationBranch}`);
+    const landed = { ...outcome, commits: landing.commits };
+    return {
+      closing: { outcome: "done", ...report, commits: landing.commits },
+      comment: formatOutcome(landed, { integratedInto: integrationBranch }),
+      label: "the agent's report",
+      next: this.config.doneState,
+    };
+  }
+
+  private async integrationFailed(
+    job: RunningJob,
+    report: Omit<RunClosing, "outcome">,
+    reason: string,
+  ): Promise<RunEnding> {
+    const failed = `Integration failed: ${reason}`;
+    await this.record(job, "publish", failed);
+    this.log.error(`${job.card.key}: ${job.rule.role} ${failed}`);
+    return {
+      closing: { outcome: "failed", ...report, summary: failed },
+      comment: `${failed}. The work is on \`${job.branch}\`.`,
+      label: '"Integration failed"',
+      next: job.rule.failure,
+    };
   }
 
   /** Reports a run that ended without an agent report: stopped by its abort signal, or failed. */
@@ -533,14 +639,16 @@ export class Dispatcher {
   }
 }
 
-export function formatOutcome(outcome: AgentOutcome, prUrl: string | null = null): string {
+/** The agent's report on its card: where the work went (a pull request, or the integration branch it landed on). */
+export function formatOutcome(
+  outcome: AgentOutcome,
+  { pullRequestUrl, integratedInto }: { pullRequestUrl?: string | null; integratedInto?: string } = {},
+): string {
   const commits = outcome.commits.length > 0 ? outcome.commits.map((sha) => `\`${sha.slice(0, 9)}\``).join(", ") : "none";
-  const lines = [
-    `**Status:** ${outcome.status}`,
-    `**Branch:** \`${outcome.branch}\``,
-    `**Commits:** ${commits}`,
-  ];
-  if (prUrl) lines.push(`**Pull request:** ${prUrl}`);
+  const lines = [`**Status:** ${outcome.status}`, `**Branch:** \`${outcome.branch}\``];
+  if (integratedInto) lines.push(`**Integrated into:** \`${integratedInto}\``);
+  lines.push(`**Commits:** ${commits}`);
+  if (pullRequestUrl) lines.push(`**Pull request:** ${pullRequestUrl}`);
   lines.push("", outcome.summary);
   return lines.join("\n");
 }
@@ -552,7 +660,7 @@ function formatRunStarted(runId: RunId | undefined, driver: string, target: Sand
 }
 
 /** A spec's claim names no driver and no sandbox: no agent is handed a spec, so there is nothing to announce but it started. */
-function formatSpecStarted(card: Card, claim: string): string {
+function formatSpecStarted(card: Pick<Card, "key">, claim: string): string {
   return `**Spec started:** \`${card.key}\` -> \`${claim}\`\nThis card has sub-cards and is never built as a unit; its sub-cards carry the work.`;
 }
 
@@ -563,6 +671,11 @@ function verdictOn(card: Card, verdict: CardVerdict["verdict"], details: Pick<Ca
 
 function branchFor(cardKey: CardKey): string {
   return `agent/${cardKey.toLowerCase()}`;
+}
+
+/** A spec's integration branch is the spec's own agent branch: `agent/<spec-key>` (ADR 0009). */
+function integrationBranchOf(spec: Pick<Card, "key">): string {
+  return branchFor(spec.key);
 }
 
 function describe(value: unknown): string {
