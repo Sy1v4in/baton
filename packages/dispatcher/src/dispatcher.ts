@@ -16,6 +16,7 @@ import type { BaseRef } from "./base.ts";
 import type { Board, Card, CardId, CardListing, IgnoredCard } from "./board.ts";
 import { branchFor, integrationBranchOf } from "./branches.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
+import { type RunCommand, runDecider, type RunEnding, type RunEvent, type RunFlow, type RunStage } from "./run.ts";
 import {
   type BaseFetch,
   type Decider,
@@ -122,32 +123,16 @@ export type DispatcherOptions = {
   log?: Logger;
 };
 
-/** How many closing integrator attempts run before a spec is blocked, when the integration branch keeps moving. */
-const CLOSING_ATTEMPTS = 3;
-
-/** How many integrator runs resolve one sub-card's integration before it is blocked (ADR 0009). */
-const MAX_INTEGRATOR_RUNS = 3;
-
-/** How a run ends on its card, decided before the board is touched: its closing, its last comment and where it goes. */
-type RunEnding = {
-  closing: RunClosing;
-  comment: string;
-  label: string;
-  next: string;
-  /** False when the card was already moved by a human (a stopped run): never override where the card went. */
-  move?: boolean;
-};
-
 /** A started run: its card as claimed, whose key and title name the run in the dispatcher status. */
 type RunningJob = Omit<AgentJob, "run"> & {
   controller: AbortController;
   /** Set once the run is over, so the dispatcher's own state changes are not mistaken for a human move. */
   finishing: boolean;
   /**
-   * The integration branch a sub-card under autopilot lands on, fixed at its claim and kept until its run ends: absent
-   * for any other card, which is published like a standalone card.
+   * The integration branch the run lands on: a sub-card's under its spec's autopilot, fixed at its claim and kept
+   * until its run ends, or a closing spec's own. Absent for any other card, which is published like a standalone card.
    */
-  landsOn?: string;
+  integrationBranch?: string;
   done: Promise<void>;
   /** The run's records; absent when they could not be opened, which never stops the agent. */
   run?: RunHandle;
@@ -540,6 +525,7 @@ export class Dispatcher {
       target: "local",
       branch: name,
       base: fetched,
+      integrationBranch: name,
       controller: new AbortController(),
       finishing: false,
       done: Promise.resolve(),
@@ -553,155 +539,7 @@ export class Dispatcher {
       this.log.warn(`${card.key}: could not announce closing: ${describe(error)}`);
     }
     this.log.info(`${card.key}: closing -> ${reviewer.role} agent (${reviewer.harness}, local sandbox)`);
-    job.done = this.executeClosing(job, rule, integration);
-  }
-
-  /**
-   * Closing is a chain of runs on the spec, in one slot: the reviewer, whose commits are landed on the integration
-   * branch first, then the integrator, which brings the branch, review fixes included, up to date with the base.
-   */
-  private async executeClosing(job: RunningJob, specRule: Rule, integration: IntegrationBranches): Promise<void> {
-    try {
-      if (!(await this.reviewAndLand(job, integration))) return;
-      // The integrator is the spec's next run: its own record, and stoppable again like any running agent.
-      job.rule = closingIntegratorRule(specRule);
-      job.finishing = false;
-      job.run = await this.openRun(job);
-      await this.record(job, "claim", `Closing the spec: integrating the branch onto ${this.base.ref}`);
-      this.log.info(`${job.card.key}: closing -> ${job.rule.role} agent (${job.rule.harness}, local sandbox)`);
-      await this.integrateAndPublish(job, integration);
-    } finally {
-      this.running.delete(job.card.id);
-    }
-  }
-
-  /**
-   * Runs the closing reviewer to completion, then lands its commits on the integration branch as a sub-card's are,
-   * with an integrator on conflict. True once they are landed: closing goes on. A reviewer `blocked` or crash, or a
-   * landing that fails, moves the spec to Blocked; a stop leaves it where the human moved it.
-   */
-  private async reviewAndLand(job: RunningJob, integration: IntegrationBranches): Promise<boolean> {
-    const { card, rule, target, branch, base, run } = job;
-    let closing: RunClosing | undefined;
-    try {
-      let outcome: AgentOutcome;
-      try {
-        await integration.reset(branch);
-        // The reviewer diffs the whole spec against the base, not against the integration branch it forks from.
-        const promptArgs = { BASE_BRANCH: this.base.ref };
-        outcome = await this.runner.run({ card, rule, target, branch, base, run, promptArgs }, job.controller.signal);
-      } catch (error) {
-        job.finishing = true;
-        const ended = endedWithoutReport(job.controller.signal, error, "Closing reviewer");
-        closing = ended;
-        await this.reportFailure(job, ended);
-        return false;
-      }
-      job.finishing = true;
-      await this.record(job, "outcome", `Closing reviewer reported ${outcome.status}`);
-      if (outcome.status === "blocked") {
-        closing = { outcome: "blocked", ...reportOf(outcome) };
-        await this.commentOnRun(job, formatOutcome(outcome), "the agent's report");
-        await this.moveRun(job, rule.failure);
-        return false;
-      }
-      const landed = await this.integrate(job, integration, outcome, integrationBranchOf(card));
-      closing = landed.closing;
-      await this.commentOnRun(job, landed.comment, landed.label);
-      if (landed.closing.outcome === "done") {
-        this.log.info(`${card.key}: closing ${rule.role} done, landed on ${integrationBranchOf(card)}`);
-        return true;
-      }
-      if (landed.move !== false) await this.moveRun(job, landed.next);
-      return false;
-    } catch (boardError) {
-      // The card stays in its claim state; a later tick turns it into a stale claim.
-      this.log.error(`${card.key}: could not update the card: ${describe(boardError)}`);
-      return false;
-    } finally {
-      if (closing) await this.closeRun(job, closing);
-    }
-  }
-
-  /**
-   * Runs the closing integrator to completion: each attempt works the integration branch, then the host closes it
-   * with a lease push and opens the spec's pull request. A rejected lease restarts the integrator from the new tip,
-   * within a bound; an integrator `blocked` or crash, or a push or publish failure, moves the spec to Blocked.
-   */
-  private async integrateAndPublish(job: RunningJob, integration: IntegrationBranches): Promise<void> {
-    const { card, rule, target, branch, run } = job;
-    const name = integrationBranchOf(card);
-    let closing: RunClosing | undefined;
-    try {
-      for (let attempt = 0; attempt < CLOSING_ATTEMPTS; attempt++) {
-        let outcome: AgentOutcome;
-        try {
-          // The pre-run tip this attempt works from (the reviewer's landed commits included) and the lease expects at close.
-          const fetched = await integration.refresh(name);
-          await integration.reset(name);
-          const promptArgs = { BASE_BRANCH: this.base.ref };
-          outcome = await this.runner.run({ card, rule, target, branch, base: fetched, run, promptArgs }, job.controller.signal);
-        } catch (error) {
-          job.finishing = true;
-          const ended = endedWithoutReport(job.controller.signal, error, "Closing integrator");
-          closing = ended;
-          await this.reportFailure(job, ended);
-          return;
-        }
-        job.finishing = true;
-        await this.record(job, "outcome", `Closing integrator reported ${outcome.status}`);
-        if (outcome.status === "blocked") {
-          closing = { outcome: "blocked", branch, commits: outcome.commits, summary: outcome.summary };
-          await this.commentOnRun(job, formatOutcome(outcome), "the agent's report");
-          await this.moveRun(job, rule.failure);
-          return;
-        }
-        let closed: Closing;
-        try {
-          closed = await integration.close(name);
-        } catch (error) {
-          const failed = `Closing push failed: ${describe(error)}`;
-          closing = { outcome: "failed", branch, summary: failed };
-          await this.record(job, "publish", failed);
-          await this.commentOnRun(job, failed, '"Closing failed"');
-          await this.moveRun(job, rule.failure);
-          return;
-        }
-        if (closed.status === "lease-rejected") {
-          // Someone pushed to the branch while the integrator ran: restart it from the new tip, within the bound.
-          this.log.warn(`${card.key}: closing lease rejected, restarting the integrator (${attempt + 1}/${CLOSING_ATTEMPTS})`);
-          continue;
-        }
-        let prUrl: string | null = null;
-        if (this.publisher) {
-          try {
-            prUrl = (await this.publisher.publish(card, outcome))?.url ?? null;
-          } catch (error) {
-            const failed = `Publishing failed: ${describe(error)}`;
-            closing = { outcome: "failed", ...outcome, summary: failed };
-            await this.record(job, "publish", failed);
-            await this.commentOnRun(job, failed, '"Publishing failed"');
-            await this.moveRun(job, rule.failure);
-            return;
-          }
-          if (prUrl) await this.record(job, "publish", `Published ${prUrl}`);
-        }
-        closing = { outcome: "done", ...outcome, pullRequestUrl: prUrl ?? undefined };
-        await this.commentOnRun(job, formatOutcome(outcome, { pullRequestUrl: prUrl }), "the agent's report");
-        await this.moveRun(job, rule.success);
-        this.log.info(`${card.key}: closing ${rule.role} ${outcome.status} -> "${rule.success}"`);
-        return;
-      }
-      const failed = `Closing failed: the integration branch ${name} kept moving under ${CLOSING_ATTEMPTS} integrator runs`;
-      closing = { outcome: "failed", branch, summary: failed };
-      await this.commentOnRun(job, failed, '"Closing failed"');
-      await this.moveRun(job, rule.failure);
-    } catch (boardError) {
-      // The card stays in its claim state; a later tick turns it into a stale claim.
-      this.log.error(`${card.key}: could not update the card: ${describe(boardError)}`);
-    } finally {
-      if (closing) await this.closeRun(job, closing);
-    }
+    job.done = this.drive(job, "closing", rule);
   }
 
   /**
@@ -746,7 +584,7 @@ export class Dispatcher {
       target,
       branch: branchFor(card.key),
       base,
-      landsOn,
+      integrationBranch: landsOn,
       controller: new AbortController(),
       finishing: false,
       done: Promise.resolve(),
@@ -777,7 +615,7 @@ export class Dispatcher {
       this.log.warn(`${card.key}: could not announce the run: ${describe(error)}`);
     }
     this.log.info(`${card.key}: "${rule.trigger}" -> ${rule.role} agent (${rule.harness}, ${target} sandbox)`);
-    job.done = this.execute(job);
+    job.done = this.drive(job, landsOn === undefined ? "card" : "sub-card", rule);
   }
 
   private async openRun({ card, rule, target, branch }: Pick<RunningJob, "card" | "rule" | "target" | "branch">): Promise<RunHandle | undefined> {
@@ -801,199 +639,220 @@ export class Dispatcher {
     }
   }
 
-  private async execute(job: RunningJob): Promise<void> {
-    const { card, rule, target, branch, base, run } = job;
-    // Decided before the board is updated, so the run closes with its outcome even when the board refuses.
-    let closing: RunClosing | undefined;
+  /**
+   * Drives a started run to its ending, in its slot: the events its decider decides are carried out here, and what
+   * the agent, git, the publisher or the board answered goes back to it, until the run has ended on its card.
+   */
+  private async drive(job: RunningJob, flow: RunFlow, rule: Rule): Promise<void> {
+    const { initialState, decide, evolve } = runDecider({
+      flow,
+      rule,
+      doneState: this.config.doneState,
+      branch: job.branch,
+      integrationBranch: job.integrationBranch,
+    });
+    let state = initialState();
+    let command: RunCommand | undefined = { type: "Begin" };
     try {
-      let outcome: AgentOutcome;
-      try {
-        // Sandcastle's TARGET_BRANCH is the host's checked-out branch: the run's own base is passed instead.
-        const promptArgs = { BASE_BRANCH: base };
-        outcome = await this.runner.run({ card, rule, target, branch, base, run, promptArgs }, job.controller.signal);
-      } catch (error) {
-        job.finishing = true;
-        const ended = endedWithoutReport(job.controller.signal, error, "Agent");
-        closing = ended;
-        await this.reportFailure(job, ended);
-        return;
+      while (command) {
+        const events = decide(command, state);
+        state = events.reduce(evolve, state);
+        command = await this.carryOutRun(job, rule, events);
       }
-      job.finishing = true;
-      await this.record(job, "outcome", `Agent reported ${outcome.status}`);
-      const report = { branch: outcome.branch, commits: outcome.commits, summary: outcome.summary };
-      const success = outcome.status === "done";
-      const integration = this.integration;
-      if (success && job.landsOn !== undefined && integration !== undefined) {
-        // A sub-card under autopilot is integrated, not published: its spec gets the only pull request. A conflicting
-        // landing starts an integrator on the same card, in the same slot and without moving it, until the branch
-        // lands or it is blocked. Any other card, a sub-card without autopilot included, is published below.
-        const landed = await this.integrate(job, integration, outcome, job.landsOn);
-        closing = landed.closing;
-        await this.commentOnRun(job, landed.comment, landed.label);
-        if (landed.move !== false) await this.moveRun(job, landed.next);
-        this.log.info(`${card.key}: ${rule.role} ${outcome.status} -> "${landed.next}"`);
-        return;
-      }
-      let prUrl: string | null = null;
-      if (success && this.publisher) {
-        try {
-          prUrl = (await this.publisher.publish(card, outcome))?.url ?? null;
-        } catch (error) {
-          // The agent's work exists on the branch; publishing failed. Never re-run it.
-          const failed = `Publishing failed: ${describe(error)}`;
-          closing = { outcome: "failed", ...report, summary: failed };
-          await this.record(job, "publish", failed);
-          await this.commentOnRun(job, failed, '"Publishing failed"');
-          await this.moveRun(job, rule.failure);
-          this.log.error(`${card.key}: ${rule.role} publishing failed: ${describe(error)}`);
-          return;
-        }
-        if (prUrl) await this.record(job, "publish", `Published ${prUrl}`);
-      }
-      closing = { outcome: outcome.status, ...report, pullRequestUrl: prUrl ?? undefined };
-      const next = success ? rule.success : rule.failure;
-      await this.commentOnRun(job, formatOutcome(outcome, { pullRequestUrl: prUrl }), "the agent's report");
-      await this.moveRun(job, next);
-      this.log.info(`${card.key}: ${rule.role} ${outcome.status} -> "${next}"`);
-    } catch (boardError) {
-      // The card stays in its claim state; a later tick turns it into a stale claim.
-      this.log.error(`${card.key}: could not update the card: ${describe(boardError)}`);
     } finally {
-      if (closing) await this.closeRun(job, closing);
-      this.running.delete(card.id);
+      this.running.delete(job.card.id);
     }
   }
 
   /**
-   * Integrates a done sub-card: lands its branch, and on a conflict hands the branch to integrator runs — in the same
-   * slot, the card unmoved — until it lands or the bound is reached. After an integrator's `done` the host lands again;
-   * past three integrator runs, or on an integrator `blocked` or crash, the sub-card goes to Blocked (ADR 0009:
-   * integrating a sub-card continues its job). Returns how the sub-card's last run ends and where the card goes.
+   * Carries out a run's events and returns what the world answered as the next command. Never throws, and stops the
+   * run when the board refuses its ending: the card stays in its claim state, and a later tick turns it into a stale
+   * claim.
    */
-  private async integrate(
-    job: RunningJob,
-    integration: IntegrationBranches,
-    firstOutcome: AgentOutcome,
-    integrationBranch: string,
-  ): Promise<RunEnding> {
-    let outcome = firstOutcome;
-    for (let integrators = 0; ; integrators++) {
-      const report = reportOf(outcome);
-      let landing: Landing;
-      try {
-        landing = await integration.land(integrationBranch, outcome.branch);
-      } catch (error) {
-        return this.integrationFailed(job, report, describe(error));
+  private async carryOutRun(job: RunningJob, rule: Rule, events: RunEvent[]): Promise<RunCommand | undefined> {
+    const { card } = job;
+    let next: RunCommand | undefined;
+    for (const event of events) {
+      switch (event.type) {
+        case "AgentRunRequested":
+          next = await this.runAgent(job, event.stage);
+          break;
+        case "AgentReported":
+          await this.record(job, "outcome", `${event.who} reported ${event.outcome.status}`);
+          break;
+        case "AgentStopped":
+          this.log.info(`${card.key}: ${event.summary} (${job.rule.role})`);
+          await this.record(job, "cancel", event.summary);
+          break;
+        case "AgentFailed":
+          this.log.error(`${card.key}: ${event.summary} (${job.rule.role})`);
+          await this.record(job, "outcome", event.summary);
+          break;
+        case "LandingRequested":
+          next = { type: "ReportLanding", outcome: event.outcome, result: await this.land(job, event.outcome.branch) };
+          break;
+        case "Landed":
+          await this.record(job, "publish", `Landed ${event.commits.length} commit(s) on ${job.integrationBranch}`);
+          break;
+        case "IntegrationFailed":
+        case "PublishFailed":
+          this.log.error(`${card.key}: ${job.rule.role} ${event.summary}`);
+          await this.record(job, "publish", event.summary);
+          break;
+        case "IntegratorStarted":
+          await this.closeRun(job, event.handedOver);
+          await this.startIntegrator(job);
+          break;
+        case "ClosingIntegratorStarted":
+          await this.startClosingIntegrator(job, rule);
+          break;
+        case "ClosePushRequested":
+          next = { type: "ReportClosePush", outcome: event.outcome, result: await this.closePush(job) };
+          break;
+        case "LeaseRejected":
+          this.log.warn(`${card.key}: closing lease rejected, restarting the integrator (${event.attempt}/${event.of})`);
+          break;
+        case "ClosePushFailed":
+          await this.record(job, "publish", event.summary);
+          break;
+        case "PublishRequested":
+          next = { type: "ReportPublish", outcome: event.outcome, result: await this.publish(card, event.outcome) };
+          break;
+        case "Published":
+          await this.record(job, "publish", `Published ${event.url}`);
+          break;
+        case "RunEnded":
+          if (!(await this.endRun(job, event.ending))) return undefined;
+          break;
       }
-      if (landing.status === "landed") {
-        await this.record(job, "publish", `Landed ${landing.commits.length} commit(s) on ${integrationBranch}`);
-        const landed = { ...outcome, commits: landing.commits };
-        return {
-          closing: { outcome: "done", ...report, commits: landing.commits },
-          comment: formatOutcome(landed, { integratedInto: integrationBranch }),
-          label: "the agent's report",
-          next: this.config.doneState,
-        };
+    }
+    return next;
+  }
+
+  /** Runs the stage's agent to completion. Once it returns, the dispatcher's own moves are no longer a human's. */
+  private async runAgent(job: RunningJob, stage: RunStage): Promise<RunCommand> {
+    const { card, rule, target, branch, run } = job;
+    const { signal } = job.controller;
+    try {
+      const { base, promptArgs } = await this.prepare(job, stage);
+      const outcome = await this.runner.run({ card, rule, target, branch, base, run, promptArgs }, signal);
+      job.finishing = true;
+      return { type: "ReportAgentRun", result: { status: "reported", outcome } };
+    } catch (error) {
+      job.finishing = true;
+      return { type: "ReportAgentRun", result: { status: "ended", aborted: signal.aborted, cause: signal.aborted ? signal.reason : error } };
+    }
+  }
+
+  /** Where a stage's agent starts from, and the values its prompt names; a failure here fails the agent's run. */
+  private async prepare(job: RunningJob, stage: RunStage): Promise<{ base: string; promptArgs: Record<string, string> }> {
+    switch (stage) {
+      // Sandcastle's TARGET_BRANCH is the host's checked-out branch: the run's own base is passed instead.
+      case "agent":
+        return { base: job.base, promptArgs: { BASE_BRANCH: job.base } };
+      case "integrator": {
+        const { name } = this.integrationOf(job);
+        return { base: `origin/${name}`, promptArgs: { INTEGRATION_BRANCH: name } };
       }
-      if (integrators >= MAX_INTEGRATOR_RUNS) {
-        const files = landing.files.map((file) => `\`${file}\``).join(", ");
-        return this.integrationFailed(
-          job,
-          report,
-          `rebasing \`${outcome.branch}\` onto \`${integrationBranch}\` still conflicts in ${files} after ${MAX_INTEGRATOR_RUNS} integrator run(s)`,
-        );
+      // The reviewer diffs the whole spec against the base, not against the integration branch it forks from.
+      case "closing reviewer":
+        await this.integrationOf(job).integration.reset(job.branch);
+        return { base: job.base, promptArgs: { BASE_BRANCH: this.base.ref } };
+      // The pre-run tip this attempt works from (the reviewer's landed commits included) and the lease expects at close.
+      case "closing integrator": {
+        const { integration, name } = this.integrationOf(job);
+        const fetched = await integration.refresh(name);
+        await integration.reset(name);
+        return { base: fetched, promptArgs: { BASE_BRANCH: this.base.ref } };
       }
-      // The current run finished its work; an integrator continues it, in the same slot, the card unmoved.
-      await this.closeRun(job, { outcome: "done", ...report });
-      const next = await this.runIntegrator(job, integrationBranch);
-      if ("ending" in next) return next.ending;
-      outcome = next.outcome;
+    }
+  }
+
+  /** The integration branch the run lands on; a run without one was never started on an integration branch. */
+  private integrationOf(job: RunningJob): { integration: IntegrationBranches; name: string } {
+    if (this.integration === undefined || job.integrationBranch === undefined) {
+      throw new Error(`${job.card.key} has no integration branch to land on`);
+    }
+    return { integration: this.integration, name: job.integrationBranch };
+  }
+
+  private async land(job: RunningJob, branch: string): Promise<Extract<RunCommand, { type: "ReportLanding" }>["result"]> {
+    try {
+      const { integration, name } = this.integrationOf(job);
+      return await integration.land(name, branch);
+    } catch (error) {
+      return { status: "failed", error };
+    }
+  }
+
+  private async closePush(job: RunningJob): Promise<Extract<RunCommand, { type: "ReportClosePush" }>["result"]> {
+    try {
+      const { integration, name } = this.integrationOf(job);
+      return await integration.close(name);
+    } catch (error) {
+      return { status: "failed", error };
+    }
+  }
+
+  /** Publishes the run's work; a board that publishes nothing opens no pull request. */
+  private async publish(card: Card, outcome: AgentOutcome): Promise<Extract<RunCommand, { type: "ReportPublish" }>["result"]> {
+    try {
+      return { status: "published", url: (await this.publisher?.publish(card, outcome))?.url ?? null };
+    } catch (error) {
+      return { status: "failed", error };
     }
   }
 
   /**
-   * Runs an integrator on the sub-card, in the same slot and without moving the card. It opens its own run (the card's
-   * run number keeps counting) and works the sub-card's branch against the integration branch. Returns the integrator's
-   * outcome to land again, or the sub-card's terminal ending: `blocked` or a crash moves it to Blocked, a stop leaves it
-   * where the human moved it.
+   * An integrator continues the run's work in the same slot, on the same card, unmoved. It opens its own run (the
+   * card's run number keeps counting) and works the run's branch against the integration branch.
    */
-  private async runIntegrator(
-    job: RunningJob,
-    integrationBranch: string,
-  ): Promise<{ outcome: AgentOutcome } | { ending: RunEnding }> {
-    const { card, rule, target, branch } = job;
-    const integrator = subCardIntegratorRule(rule);
+  private async startIntegrator(job: RunningJob): Promise<void> {
+    const { card, target, branch } = job;
+    const integrator = subCardIntegratorRule(job.rule);
     job.run = await this.openRun({ card, rule: integrator, target, branch });
     // From here the run (and its comments) are the integrator's, still in the same slot and on the same card.
     job.rule = integrator;
     job.finishing = false; // a human moving the card out of its claim state can still stop the integrator
     const driver = `${integrator.model}@${integrator.harness}`;
-    await this.record(job, "claim", `Integrating \`${branch}\` onto \`${integrationBranch}\``);
+    await this.record(job, "claim", `Integrating \`${branch}\` onto \`${job.integrationBranch}\``);
     try {
       await this.commentOnRun(job, formatRunStarted(job.run?.id, driver, target), '"Run started"');
     } catch (error) {
       // Like the ownership markers, the announcement must not lose the run.
       this.log.warn(`${card.key}: could not announce the run: ${describe(error)}`);
     }
-    this.log.info(`${card.key}: integrating \`${branch}\` onto \`${integrationBranch}\` (${integrator.role} agent)`);
+    this.log.info(`${card.key}: integrating \`${branch}\` onto \`${job.integrationBranch}\` (${integrator.role} agent)`);
+  }
+
+  /** The closing integrator is the spec's next run: its own record, and stoppable again like any running agent. */
+  private async startClosingIntegrator(job: RunningJob, specRule: Rule): Promise<void> {
+    job.rule = closingIntegratorRule(specRule);
+    job.finishing = false;
+    job.run = await this.openRun(job);
+    await this.record(job, "claim", `Closing the spec: integrating the branch onto ${this.base.ref}`);
+    this.log.info(`${job.card.key}: closing -> ${job.rule.role} agent (${job.rule.harness}, local sandbox)`);
+  }
+
+  /**
+   * Ends a run on its card as decided: its last comment and its move. Its closing is recorded even when the board
+   * refuses, which ends the run there. False when the board refused.
+   */
+  private async endRun(job: RunningJob, { closing, comment, label, next }: RunEnding): Promise<boolean> {
     try {
-      const outcome = await this.runner.run(
-        { card, rule: integrator, target, branch, base: `origin/${integrationBranch}`, run: job.run, promptArgs: { INTEGRATION_BRANCH: integrationBranch } },
-        job.controller.signal,
-      );
-      job.finishing = true;
-      await this.record(job, "outcome", `Integrator reported ${outcome.status}`);
-      if (outcome.status === "blocked") {
-        const blocked = { ...reportOf(outcome), summary: `Integration blocked: ${outcome.summary}` };
-        return { ending: { closing: { outcome: "blocked", ...blocked }, comment: blocked.summary, label: '"Integration blocked"', next: rule.failure } };
+      await this.commentOnRun(job, comment, label);
+      if (next !== undefined) {
+        await this.moveRun(job, next);
+        this.log.info(`${job.card.key}: ${job.rule.role} ${closing.outcome} -> "${next}"`);
       }
-      return { outcome };
+      return true;
     } catch (error) {
-      job.finishing = true;
-      const { signal } = job.controller;
-      const ended = endedWithoutReport(signal, error, "Integrator");
-      return {
-        ending: {
-          closing: ended,
-          comment: ended.outcome === "stopped" ? `${ended.summary}.` : ended.summary,
-          label: ended.outcome === "stopped" ? '"Agent stopped"' : '"Agent failed"',
-          next: rule.failure,
-          move: ended.outcome !== "stopped",
-        },
-      };
+      // The card stays in its claim state; a later tick turns it into a stale claim.
+      this.log.error(`${job.card.key}: could not update the card: ${describe(error)}`);
+      return false;
+    } finally {
+      await this.closeRun(job, closing);
     }
-  }
-
-  private async integrationFailed(
-    job: RunningJob,
-    report: Omit<RunClosing, "outcome">,
-    reason: string,
-  ): Promise<RunEnding> {
-    const failed = `Integration failed: ${reason}`;
-    await this.record(job, "publish", failed);
-    this.log.error(`${job.card.key}: ${job.rule.role} ${failed}`);
-    return {
-      closing: { outcome: "failed", ...report, summary: failed },
-      comment: `${failed}. The work is on \`${job.branch}\`.`,
-      label: '"Integration failed"',
-      next: job.rule.failure,
-    };
-  }
-
-  /** Reports a run that ended without an agent report: stopped by its abort signal, or failed. */
-  private async reportFailure(job: RunningJob, closing: { outcome: "stopped" | "failed"; summary: string }): Promise<void> {
-    const { card, rule } = job;
-    if (closing.outcome === "stopped") {
-      // The human (or a shutdown) decided where the card goes; leave its state alone.
-      this.log.info(`${card.key}: ${closing.summary} (${rule.role})`);
-      await this.record(job, "cancel", closing.summary);
-      await this.commentOnRun(job, `${closing.summary}.`, '"Agent stopped"');
-      return;
-    }
-    this.log.error(`${card.key}: ${closing.summary} (${rule.role})`);
-    await this.record(job, "outcome", closing.summary);
-    await this.commentOnRun(job, closing.summary, '"Agent failed"');
-    await this.moveRun(job, rule.failure);
   }
 
   /** Comments on the run's card, ending with the run link when a dashboard URL is set, and records it. */
@@ -1023,20 +882,6 @@ export class Dispatcher {
       this.log.warn(`${job.card.key}: could not record the run outcome: ${describe(error)}`);
     }
   }
-}
-
-/** The agent's report on its card: where the work went (a pull request, or the integration branch it landed on). */
-export function formatOutcome(
-  outcome: AgentOutcome,
-  { pullRequestUrl, integratedInto }: { pullRequestUrl?: string | null; integratedInto?: string } = {},
-): string {
-  const commits = outcome.commits.length > 0 ? outcome.commits.map((sha) => `\`${sha.slice(0, 9)}\``).join(", ") : "none";
-  const lines = [`**Status:** ${outcome.status}`, `**Branch:** \`${outcome.branch}\``];
-  if (integratedInto) lines.push(`**Integrated into:** \`${integratedInto}\``);
-  lines.push(`**Commits:** ${commits}`);
-  if (pullRequestUrl) lines.push(`**Pull request:** ${pullRequestUrl}`);
-  lines.push("", outcome.summary);
-  return lines.join("\n");
 }
 
 /** Without a recorded run (the records failed), the announcement still names the driver and the target. */
@@ -1081,18 +926,6 @@ function promptPath(name: string): string {
 /** The sub-card integrator keeps a sub-card's rule, under its own role and a prompt that resolves against the integration branch. */
 function subCardIntegratorRule(rule: Rule): Rule {
   return { ...rule, role: "integrator", promptFile: promptPath("integrator-sub-card") };
-}
-
-/** An agent report's branch, commits and summary: the closing of a run that reports instead of crashing. */
-function reportOf(outcome: AgentOutcome): Omit<RunClosing, "outcome"> {
-  return { branch: outcome.branch, commits: outcome.commits, summary: outcome.summary };
-}
-
-/** How a run that produced no agent report ends: stopped by an abort, or failed by a crash, named by who failed. */
-function endedWithoutReport(signal: AbortSignal, error: unknown, who: string): { outcome: "stopped" | "failed"; summary: string } {
-  return signal.aborted
-    ? ({ outcome: "stopped", summary: `Agent stopped: ${describe(signal.reason)}` } as const)
-    : ({ outcome: "failed", summary: `${who} failed: ${describe(error)}` } as const);
 }
 
 /** How a stop comment names a spec: by its key, so that a sub-card's comment says which move stopped it. */
