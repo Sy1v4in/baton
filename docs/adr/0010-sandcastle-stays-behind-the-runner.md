@@ -19,4 +19,5 @@ Rejected:
 Trade-offs accepted:
 
 - A new Sandcastle option we want (say, Claude Code's `effort`) costs a field on its harness's launch variant and a line in the mapping: the cost of hiding the library.
-- Two facts about Sandcastle still shape the harness seam. `parseRawLine` exists because Sandcastle types only `Bash`, `WebSearch`, `WebFetch` and `Agent`: if it starts typing file tools, the timeline shows them twice. And a harness's `sandboxes` encodes what the e2b template ships (Claude Code only), a fact about the runtime rather than the harness.
+- What Sandcastle types in its own stream stays on the runner's side. A harness's `parseRawLine` returns every call to its agent's built-in tools, and the Sandcastle adapter leaves out those Sandcastle already types (`Bash`, `WebSearch`, `WebFetch`, `Agent`), so the timeline records them once, in Sandcastle's order. If Sandcastle starts typing another tool, that list changes and no harness does.
+- Where a harness can run is decided from both sides. A sandbox target declares the harnesses whose agent CLI it can start (the e2b template ships Claude Code only) and whether it mounts host paths; a harness declares only whether it needs them (`needsHostStaging`: pi's extensions live in its staged config home). The runner refuses a card whose pair does not match before the claim, as before.

@@ -38,14 +38,17 @@ export class SandcastleRunner implements AgentRunner {
   }
 
   supports(rule: Rule, target: SandboxTarget): boolean {
-    return this.options.harnesses[rule.harness]?.sandboxes.includes(target) ?? false;
+    const harness = this.options.harnesses[rule.harness];
+    const sandbox = this.options.sandboxes[target];
+    return harness !== undefined && sandbox.harnesses.includes(harness.name) && (!harness.needsHostStaging || sandbox.hostStaging);
   }
 
   async run({ card, rule, target, branch, base, run: sink, promptArgs }: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
     const harness = this.options.harnesses[rule.harness];
     if (!harness) throw new Error(`harness "${rule.harness}" is not configured`);
     if (!this.supports(rule, target)) {
-      throw new Error(`harness "${rule.harness}" is not supported in the ${target} sandbox (it runs on: ${harness.sandboxes.join(", ")})`);
+      const runsOn = (Object.keys(this.options.sandboxes) as SandboxTarget[]).filter((other) => this.supports(rule, other));
+      throw new Error(`harness "${rule.harness}" is not supported in the ${target} sandbox (it runs on: ${runsOn.join(", ") || "none"})`);
     }
     const skillsPath = this.options.skillsPath ?? defaultSkillsPath();
     const skills = { pool: join(skillsPath, "pool"), names: await loadManifest(skillsPath, rule.role) };
@@ -100,6 +103,9 @@ export class SandcastleRunner implements AgentRunner {
   }
 }
 
+/** The tools Sandcastle types in its own stream: the harness's calls to them are left out, so they are not recorded twice. */
+const TYPED_BY_SANDCASTLE = new Set(["Bash", "WebSearch", "WebFetch", "Agent"]);
+
 /**
  * Turns Sandcastle's agent stream into agent events on the run's timeline. Sandcastle calls back synchronously
  * and swallows errors, so each event is appended without waiting (the run's handle keeps them in order) and a
@@ -129,7 +135,9 @@ class StreamForwarder {
   forward(event: AgentStreamEvent): void {
     this.append(agentEvent(event));
     if (event.type !== "raw") return;
-    for (const { tool, text } of this.toolCallsIn(event.line)) this.append({ kind: "tool", tool, text });
+    for (const { tool, text } of this.toolCallsIn(event.line)) {
+      if (!TYPED_BY_SANDCASTLE.has(tool)) this.append({ kind: "tool", tool, text });
+    }
   }
 
   private append(event: Omit<NewEvent, "source">): void {

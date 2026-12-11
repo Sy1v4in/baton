@@ -127,8 +127,8 @@ describe("pi harness", () => {
     );
   });
 
-  it("runs on the local sandbox only", async () => {
-    expect((await harness()).pi.sandboxes).toEqual(["local"]);
+  it("runs only in a sandbox that mounts its config home", async () => {
+    expect((await harness()).pi.needsHostStaging).toBe(true);
   });
 });
 
@@ -228,8 +228,8 @@ describe("pi harness raw lines", () => {
     expect(parse(toolStart("ls", {}))).toEqual([{ tool: "Ls", text: "." }]);
   });
 
-  it("leaves out the tools Sandcastle already types, so they are not recorded twice", () => {
-    expect(parse(toolStart("bash", { command: "npm test", timeout: 120 }))).toEqual([]);
+  it("turns a shell command into a tool event named like Claude Code's", () => {
+    expect(parse(toolStart("bash", { command: "npm test", timeout: 120 }))).toEqual([{ tool: "Bash", text: "npm test" }]);
   });
 
   it.each([
