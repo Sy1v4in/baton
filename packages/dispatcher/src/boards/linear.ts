@@ -20,8 +20,36 @@ const LIST_ISSUES = `
         id identifier title description url state { name } labels { nodes { name } }
         # A card's blockers are the blocks relations pointing at it: each gives its source issue with its state.
         inverseRelations(first: 50) { nodes { type issue { id identifier state { name } } } }
+        # The spec a card belongs to, and whether it is one: parent and children give the structure.
+        parent { id identifier state { name } }
+        children(first: 50) { nodes { id } }
       }
       pageInfo { hasNextPage endCursor }
+    }
+  }`;
+
+const READ_CARD = `
+  query ReadCard($id: String!) {
+    issue(id: $id) {
+      id identifier title description url state { name } labels { nodes { name } }
+      inverseRelations(first: 50) { nodes { type issue { id identifier state { name } } } }
+      parent { id identifier state { name } }
+      children(first: 50) { nodes { id } }
+    }
+  }`;
+
+const READ_SUB_CARDS = `
+  query ReadSubCards($id: String!, $first: Int!, $after: String) {
+    issue(id: $id) {
+      children(first: $first, after: $after) {
+        nodes {
+          id identifier title description url state { name } labels { nodes { name } }
+          inverseRelations(first: 50) { nodes { type issue { id identifier state { name } } } }
+          parent { id identifier state { name } }
+          children(first: 50) { nodes { id } }
+        }
+        pageInfo { hasNextPage endCursor }
+      }
     }
   }`;
 
@@ -44,6 +72,8 @@ type IssueNode = {
   state: { name: string };
   labels: { nodes: { name: string }[] };
   inverseRelations: { nodes: { type: string; issue: { id: string; identifier: string; state: { name: string } } }[] };
+  parent: { id: string; identifier: string; state: { name: string } } | null;
+  children: { nodes: { id: string }[] };
 };
 
 export type LinearBoardOptions = {
@@ -132,6 +162,25 @@ export class LinearBoard implements Board {
     if (!data.commentCreate.success) throw new Error(`Linear refused the comment on ${cardId}`);
   }
 
+  /** One card by id, so that a sub-card's spec can be judged. */
+  async readCard(cardId: CardId): Promise<Card> {
+    const data = await this.request<{ issue: IssueNode }>(READ_CARD, { id: cardId });
+    return toCard(data.issue, this.repository);
+  }
+
+  /** A spec's sub-cards, in every state, whatever their labels: its children, following every page. */
+  async subCards(cardId: CardId): Promise<Card[]> {
+    const nodes: IssueNode[] = [];
+    let after: string | null = null;
+    do {
+      const data: { issue: { children: { nodes: IssueNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } } } =
+        await this.request(READ_SUB_CARDS, { id: cardId, first: PAGE_SIZE, after });
+      nodes.push(...data.issue.children.nodes);
+      after = data.issue.children.pageInfo.hasNextPage ? data.issue.children.pageInfo.endCursor : null;
+    } while (after !== null);
+    return nodes.map((issue) => toCard(issue, this.repository));
+  }
+
   private stateIdsByName(): Promise<Map<string, string>> {
     this.stateIds ??= this.request<{ workflowStates: { nodes: { id: string; name: string }[] } }>(WORKFLOW_STATES, {
       teamKey: this.teamKey,
@@ -173,6 +222,12 @@ function toCard(issue: IssueNode, repository: Repository): Card {
     blockedBy: issue.inverseRelations.nodes
       .filter((relation) => relation.type === "blocks")
       .map((relation) => ({ key: relation.issue.identifier as CardKey, state: relation.issue.state.name })),
+    // The spec a card belongs to, when it is a sub-card, with its key and current state.
+    parent: issue.parent
+      ? { id: issue.parent.id as CardId, key: issue.parent.identifier as CardKey, state: issue.parent.state.name }
+      : undefined,
+    // A card that has children is a spec, whatever its labels.
+    hasSubCards: issue.children.nodes.length > 0,
   };
 }
 

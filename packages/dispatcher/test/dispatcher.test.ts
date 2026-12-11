@@ -37,7 +37,7 @@ const reviewer: Rule = {
 const silent = { info() {}, warn() {}, error() {} };
 
 function card(id: string, overrides: Partial<Card> = {}): Card {
-  return { id: cardId(id), key: `MEN-${id}` as CardKey, title: `Card ${id}`, description: "", state: "Ready", labels: ["agent"], repository: "acme/menu" as Repository, blockedBy: [], ...overrides };
+  return { id: cardId(id), key: `MEN-${id}` as CardKey, title: `Card ${id}`, description: "", state: "Ready", labels: ["agent"], repository: "acme/menu" as Repository, blockedBy: [], hasSubCards: false, ...overrides };
 }
 
 /** Test ids are plain strings; branded where a card id is expected. */
@@ -46,7 +46,7 @@ function cardId(id: string): CardId {
 }
 
 function config(overrides: Partial<DispatcherConfig> = {}): DispatcherConfig {
-  return { rules: [builder], label: "agent", cloudLabel: "agent:cloud", maxConcurrent: 2, doneState: "Done", ...overrides };
+  return { rules: [builder], label: "agent", cloudLabel: "agent:cloud", autopilotLabel: "autopilot", maxConcurrent: 2, doneState: "Done", ...overrides };
 }
 
 function outcome(status: AgentOutcome["status"], summary = "Did the work."): AgentOutcome {
@@ -516,6 +516,126 @@ describe("Dispatcher", () => {
 
     expect(board.card(cardId("1")).state).toBe("Ready");
     expect(runner.runs.map((entry) => entry.job.card.id)).toEqual(["2"]);
+  });
+});
+
+describe("Spec structure", () => {
+  it("ignores a Ready spec without autopilot as `spec without autopilot`", async () => {
+    const { board, runner, reader, dispatcher } = setup([card("1", { hasSubCards: true })]);
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("Ready");
+    expect(runner.runs).toHaveLength(0);
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toEqual([
+      { repository: "acme/menu", cardKey: "MEN-1", title: "Card 1", verdict: "ignored", reason: "spec without autopilot" },
+    ]);
+  });
+
+  it("claims a Ready spec with autopilot into In progress, running no builder and announcing it", async () => {
+    const { board, runner, dispatcher } = setup(
+      [card("1", { hasSubCards: true, labels: ["agent", "autopilot"] })],
+      config(),
+      { publisher: new FakePublisher() },
+    );
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("In Progress");
+    expect(runner.runs).toHaveLength(0);
+    expect(board.comments.map((comment) => comment.markdown)).toEqual([
+      "**Spec started:** `MEN-1` -> `In Progress`\nThis card has sub-cards and is never built as a unit; its sub-cards carry the work.",
+    ]);
+  });
+
+  it("claims a spec without writing ownership markers", async () => {
+    const { board, runner, dispatcher } = setup([], config(), {
+      board: new ClaimBoard(STATES, [card("1", { hasSubCards: true, labels: ["agent", "autopilot"] })]),
+      publisher: new FakePublisher(),
+    });
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("In Progress");
+    expect(board.claims).toEqual([]);
+    expect(runner.runs).toHaveLength(0);
+  });
+
+  it("never turns a spec in its claim state into a stale claim", async () => {
+    const comments: { cardId: string; author: string; markdown: string }[] = [];
+    class SpecBoard extends InMemoryBoard {
+      override async comment(cardId: CardId, markdown: string, author: string): Promise<void> {
+        comments.push({ cardId, author, markdown });
+        return super.comment(cardId, markdown, author);
+      }
+    }
+    const { board, runner, dispatcher } = setup(
+      [],
+      config(),
+      { board: new SpecBoard(STATES, [card("1", { state: "In Progress", hasSubCards: true })]) },
+    );
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("In Progress");
+    expect(runner.runs).toHaveLength(0);
+    expect(comments).toEqual([]);
+  });
+
+  it("ignores a sub-card that has sub-cards of its own as `nested spec`", async () => {
+    const { board, runner, reader, dispatcher } = setup(
+      [
+        card("1", {
+          parent: { id: cardId("9"), key: "MEN-9" as CardKey, state: "In Progress" },
+          hasSubCards: true,
+        }),
+      ],
+      config(),
+      { publisher: new FakePublisher() },
+    );
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("Ready");
+    expect(runner.runs).toHaveLength(0);
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toEqual([
+      { repository: "acme/menu", cardKey: "MEN-1", title: "Card 1", verdict: "ignored", reason: "nested spec" },
+    ]);
+  });
+
+  it("ignores a spec and its sub-cards as `publishing disabled` when there is no publisher", async () => {
+    const { board, runner, reader, dispatcher } = setup([
+      card("1", { hasSubCards: true, labels: ["agent", "autopilot"] }),
+      card("2", { parent: { id: cardId("1"), key: "MEN-1" as CardKey, state: "In Progress" } }),
+      card("3"),
+    ]);
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("Ready");
+    expect(board.card(cardId("2")).state).toBe("Ready");
+    expect(board.card(cardId("3")).state).toBe("In Progress");
+    expect(runner.runs.map((entry) => entry.job.card.id)).toEqual(["3"]);
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toEqual(
+      expect.arrayContaining([
+        { repository: "acme/menu", cardKey: "MEN-1", title: "Card 1", verdict: "ignored", reason: "publishing disabled" },
+        { repository: "acme/menu", cardKey: "MEN-2", title: "Card 2", verdict: "ignored", reason: "publishing disabled" },
+      ]),
+    );
+  });
+
+  it("builds a standalone sub-card of a publishing repository as usual", async () => {
+    const { board, runner, dispatcher } = setup(
+      [card("1", { parent: { id: cardId("9"), key: "MEN-9" as CardKey, state: "In Progress" } }), card("2")],
+      config(),
+      { publisher: new FakePublisher() },
+    );
+
+    await dispatcher.tick();
+
+    expect(runner.runs.map((entry) => entry.job.card.id)).toEqual(["1", "2"]);
+    expect(board.card(cardId("1")).state).toBe("In Progress");
+    expect(board.card(cardId("2")).state).toBe("In Progress");
   });
 });
 

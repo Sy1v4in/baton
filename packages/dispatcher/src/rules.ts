@@ -23,6 +23,8 @@ export type DispatcherConfig = {
   label?: string;
   /** Cards with this label run in the cloud sandbox instead of the local one. */
   cloudLabel: string;
+  /** The label that lets a spec be claimed from `Ready` and lets the dispatcher chain it (`AUTOPILOT_LABEL`). */
+  autopilotLabel: string;
   maxConcurrent: number;
   /** The name of the board's done state: every state a blocker must reach before a card can start. */
   doneState: string;

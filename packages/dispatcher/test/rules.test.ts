@@ -18,7 +18,7 @@ function rule(overrides: Partial<Rule> = {}): Rule {
 }
 
 function config(rules: Rule[], maxConcurrent = 1): DispatcherConfig {
-  return { rules, label: "agent", cloudLabel: "agent:cloud", maxConcurrent, doneState: "Done" };
+  return { rules, label: "agent", cloudLabel: "agent:cloud", autopilotLabel: "autopilot", maxConcurrent, doneState: "Done" };
 }
 
 describe("validateConfig", () => {

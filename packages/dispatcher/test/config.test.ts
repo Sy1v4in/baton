@@ -19,8 +19,13 @@ describe("loadConfig", () => {
     expect(config.dispatcher.rules[0]).toMatchObject({ claim: "In Progress", success: "In Review" });
     expect(config.dispatcher.label).toBe("agent");
     expect(config.dispatcher.doneState).toBe("Done");
+    expect(config.dispatcher.autopilotLabel).toBe("autopilot");
     expect(config.pollIntervalMs).toBe(30_000);
     expect(config.baseBranch).toBe("main");
+  });
+
+  it("reads the autopilot label from AUTOPILOT_LABEL", () => {
+    expect(loadConfig({ ...required, AUTOPILOT_LABEL: "chain" }).dispatcher.autopilotLabel).toBe("chain");
   });
 
   it("gives the builder one prompt, driving /implement, for every card", () => {

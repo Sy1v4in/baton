@@ -26,14 +26,21 @@ function fakeLinear(answers: Record<string, unknown[]>) {
 
 const states = { data: { workflowStates: { nodes: [{ id: "s-ready", name: "Ready" }, { id: "s-progress", name: "In Progress" }] } } };
 
-type IssueSpec = string | { identifier: string; state?: string; labels?: string[]; blockedBy?: { identifier: string; state: string }[] };
+type IssueSpec = string | {
+  identifier: string;
+  state?: string;
+  labels?: string[];
+  blockedBy?: { identifier: string; state: string }[];
+  parent?: { identifier: string; state: string };
+  children?: string[];
+};
 
 function issuesPage(issues: IssueSpec[], hasNextPage: boolean, endCursor: string | null = null) {
   return {
     data: {
       issues: {
         nodes: issues.map((spec) => {
-          const { identifier, state = "Ready", labels = ["agent"], blockedBy = [] } =
+          const { identifier, state = "Ready", labels = ["agent"], blockedBy = [], parent, children = [] } =
             typeof spec === "string" ? { identifier: spec } : spec;
           return {
             id: `id-${identifier}`,
@@ -51,6 +58,9 @@ function issuesPage(issues: IssueSpec[], hasNextPage: boolean, endCursor: string
                 issue: { id: `id-${blocker.identifier}`, identifier: blocker.identifier, state: { name: blocker.state } },
               })),
             },
+            // The spec a card belongs to, with its state; a card's children make it a spec.
+            parent: parent ? { id: `id-${parent.identifier}`, identifier: parent.identifier, state: { name: parent.state } } : null,
+            children: { nodes: children.map((identifier) => ({ id: `id-${identifier}` })) },
           };
         }),
         pageInfo: { hasNextPage, endCursor },
@@ -85,6 +95,118 @@ describe("LinearBoard", () => {
       { key: "MEN-3", state: "Done" },
     ]);
     expect(cards.find((card) => card.key === "MEN-2")?.blockedBy).toEqual([]);
+  });
+
+  it("reports its parent spec and whether it has sub-cards, from the issue's own relations", async () => {
+    const { board } = fakeLinear({
+      ListIssues: [
+        issuesPage(
+          [
+            // MEN-1 is a sub-card of MEN-4; MEN-4 is a spec with MEN-1 and MEN-2 as children.
+            { identifier: "MEN-1", parent: { identifier: "MEN-4", state: "In Progress" } },
+            {
+              identifier: "MEN-4",
+              state: "In Progress",
+              children: ["MEN-1", "MEN-2"],
+            },
+          ],
+          false,
+        ),
+        issuesPage([], false),
+      ],
+    });
+
+    const { cards } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In Progress"], label: "agent" });
+
+    expect(cards.find((card) => card.key === "MEN-1")).toMatchObject({
+      parent: { id: "id-MEN-4", key: "MEN-4", state: "In Progress" },
+      hasSubCards: false,
+    });
+    expect(cards.find((card) => card.key === "MEN-4")).toMatchObject({ parent: undefined, hasSubCards: true });
+  });
+
+  it("reads one card by id for judging a sub-card's spec", async () => {
+    const { board, calls } = fakeLinear({
+      ReadCard: [
+        {
+          data: {
+            issue: {
+              id: "id-MEN-4",
+              identifier: "MEN-4",
+              title: "Title MEN-4",
+              description: null,
+              url: "https://linear.app/x/MEN-4",
+              state: { name: "In Progress" },
+              labels: { nodes: [{ name: "agent" }] },
+              inverseRelations: { nodes: [] },
+              parent: null,
+              children: { nodes: [{ id: "id-MEN-1" }] },
+            },
+          },
+        },
+      ],
+    });
+
+    const card = await board.readCard(cardId("id-MEN-4"));
+
+    expect(card).toMatchObject({ id: "id-MEN-4", key: "MEN-4", state: "In Progress", hasSubCards: true });
+    expect(calls[0]?.variables).toEqual({ id: "id-MEN-4" });
+  });
+
+  it("returns a spec's sub-cards in every state, whatever their labels, following every page", async () => {
+    const { board, calls } = fakeLinear({
+      ReadSubCards: [
+        {
+          data: {
+            issue: {
+              children: {
+                nodes: [
+                  {
+                    id: "id-MEN-1",
+                    identifier: "MEN-1",
+                    title: "Title MEN-1",
+                    description: null,
+                    url: "https://linear.app/x/MEN-1",
+                    state: { name: "Ready" },
+                    labels: { nodes: [{ name: "agent" }] },
+                    inverseRelations: { nodes: [] },
+                    parent: { id: "id-MEN-4", identifier: "MEN-4", state: { name: "In Progress" } },
+                    children: { nodes: [] },
+                  },
+                  {
+                    id: "id-MEN-2",
+                    identifier: "MEN-2",
+                    title: "Title MEN-2",
+                    description: null,
+                    url: "https://linear.app/x/MEN-2",
+                    state: { name: "Done" },
+                    labels: { nodes: [] },
+                    inverseRelations: { nodes: [] },
+                    parent: { id: "id-MEN-4", identifier: "MEN-4", state: { name: "In Progress" } },
+                    children: { nodes: [] },
+                  },
+                ],
+                pageInfo: { hasNextPage: true, endCursor: "cursor-1" },
+              },
+            },
+          },
+        },
+        {
+          data: { issue: { children: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } },
+        },
+      ],
+    });
+
+    const subCards = await board.subCards(cardId("id-MEN-4"));
+
+    expect(subCards.map((card) => [card.key, card.state, card.labels, card.parent?.key])).toEqual([
+      ["MEN-1", "Ready", ["agent"], "MEN-4"],
+      ["MEN-2", "Done", [], "MEN-4"],
+    ]);
+    expect(calls.map((call) => call.variables)).toEqual([
+      { id: "id-MEN-4", first: 100, after: null },
+      { id: "id-MEN-4", first: 100, after: "cursor-1" },
+    ]);
   });
 
   it("queries the claim states by label and the trigger states whole, following every page", async () => {

@@ -1,5 +1,5 @@
 import type { BoardId, CardKey, Repository } from "@baton/dispatcher-records";
-import type { Board, Card, CardId, CardListing, CardQuery, IgnoredCard, IgnoredReason } from "../board.ts";
+import type { Board, Card, CardId, CardListing, CardQuery, IgnoredCard, IgnoredReason, Parent } from "../board.ts";
 import { positiveInt } from "../env.ts";
 import { graphqlRequest } from "../github/graphql.ts";
 import type { BoardModule } from "./module.ts";
@@ -36,6 +36,8 @@ const LIST_ITEMS = `
                 assignees(first: 30) { nodes { login } }
                 repository { nameWithOwner }
                 blockedBy(first: 50) { nodes { id number } }
+                parent { id number }
+                subIssues(first: 50) { nodes { id number } }
               }
             }
             status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
@@ -43,6 +45,41 @@ const LIST_ITEMS = `
           }
           pageInfo { hasNextPage endCursor }
         }
+      }
+    }
+  }`;
+
+const SUB_CARDS = `
+  query SubCards($id: ID!, $cursor: String) {
+    node(id: $id) {
+      ... on Issue {
+        subIssues(first: ${PAGE_SIZE}, after: $cursor) {
+          nodes {
+            id number title body url
+            labels(first: 30) { nodes { name } }
+            assignees(first: 30) { nodes { login } }
+            repository { nameWithOwner }
+            blockedBy(first: 50) { nodes { id number } }
+            parent { id number }
+            subIssues(first: 50) { nodes { id number } }
+          }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+    }
+  }`;
+
+const READ_CARD = `
+  query ReadCard($id: ID!) {
+    node(id: $id) {
+      ... on Issue {
+        id number title body url
+        labels(first: 30) { nodes { name } }
+        assignees(first: 30) { nodes { login } }
+        repository { nameWithOwner }
+        blockedBy(first: 50) { nodes { id number } }
+        parent { id number }
+        subIssues(first: 50) { nodes { id number } }
       }
     }
   }`;
@@ -98,6 +135,8 @@ type IssueContent = {
   assignees: { nodes: { login: string }[] };
   repository: { nameWithOwner: string };
   blockedBy: { nodes: { id: string; number: number }[] };
+  parent: { id: string; number: number } | null;
+  subIssues: { nodes: { id: string; number: number }[] };
 };
 
 type ItemNode = {
@@ -105,6 +144,10 @@ type ItemNode = {
   content: IssueContent | null;
   status: { name: string } | null;
   driver: { text: string } | null;
+};
+
+type SubCardsPayload = {
+  node: { subIssues: { nodes: IssueContent[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } };
 };
 
 type ItemsPayload = {
@@ -183,20 +226,7 @@ export class GitHubBoard implements Board {
       const trigger = query.triggerStates.includes(state);
       const watched = trigger || query.claimStates.includes(state);
       if (!watched && !running.has(issue.id as CardId)) continue;
-      const card: Card = {
-        id: issue.id as CardId,
-        key: String(issue.number) as CardKey,
-        title: issue.title,
-        description: issue.body ?? "",
-        state,
-        labels: issue.labels.nodes.map((label) => label.name),
-        url: issue.url,
-        repository: issue.repository.nameWithOwner as Repository,
-        blockedBy: issue.blockedBy.nodes.map((blocker) => ({
-          key: String(blocker.number) as CardKey,
-          state: stateByIssueId.get(blocker.id) ?? "",
-        })),
-      };
+      const card: Card = toCard(issue, state, stateByIssueId);
       const reason = missedCondition(card, query.label, wantedRepo);
       // In a claim state, only the dispatcher's own cards matter: an owned card there is its agent at work.
       const missed = trigger ? (reason ?? ownership(issue, item)) : reason;
@@ -212,6 +242,48 @@ export class GitHubBoard implements Board {
       cards.push(card);
     }
     return { cards, ignored, departed };
+  }
+
+  /** A spec's sub-cards, in every state, whatever their labels: its sub-issues, staged by the project's Status. */
+  async subCards(cardId: CardId): Promise<Card[]> {
+    const nodes: IssueContent[] = [];
+    let cursor: string | null = null;
+    do {
+      const data: SubCardsPayload = await this.request(SUB_CARDS, { id: cardId, cursor });
+      const page = data.node.subIssues;
+      nodes.push(...page.nodes);
+      cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+    } while (cursor !== null);
+    const stateByIssueId = await this.itemStates();
+    return nodes.map((issue) => toCard(issue, stateByIssueId.get(issue.id) ?? "", stateByIssueId));
+  }
+
+  /** One card by id, so that a sub-card's spec can be judged: its issue, staged by its item's Status. */
+  async readCard(cardId: CardId): Promise<Card> {
+    const data = await this.request<{ node: IssueContent }>(READ_CARD, { id: cardId });
+    const issue = data.node;
+    const stateByIssueId = await this.itemStates();
+    return toCard(issue, stateByIssueId.get(issue.id) ?? "", stateByIssueId);
+  }
+
+  /** Every issue of the project with its Status, the book the reads state their cards and parents with. */
+  private async itemStates(): Promise<Map<string, string>> {
+    const stateByIssueId = new Map<string, string>();
+    let cursor: string | null = null;
+    do {
+      const data = await this.request<ItemsPayload>(LIST_ITEMS, {
+        login: this.owner,
+        number: this.projectNumber,
+        cursor,
+      });
+      const page: ItemsPayload["user"]["projectV2"]["items"] = data.user.projectV2.items;
+      for (const item of page.nodes) {
+        const issue = item.content?.__typename === "Issue" ? item.content : null;
+        if (issue) stateByIssueId.set(issue.id, item.status?.name ?? "");
+      }
+      cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+    } while (cursor !== null);
+    return stateByIssueId;
   }
 
   async moveCard(cardId: CardId, state: string): Promise<void> {
@@ -289,6 +361,31 @@ function missedCondition(card: Card, label: string | undefined, repository: stri
   if (label !== undefined && !card.labels.includes(label)) return "no label gate";
   if (card.repository !== repository) return "unwatched repository";
   return undefined;
+}
+
+/** Maps one issue onto a card: its parent (the spec it belongs to) and its own sub-cards, with their book states. */
+function toCard(issue: IssueContent, state: string, stateByIssueId: Map<string, string>): Card {
+  return {
+    id: issue.id as CardId,
+    key: String(issue.number) as CardKey,
+    title: issue.title,
+    description: issue.body ?? "",
+    state,
+    labels: issue.labels.nodes.map((label) => label.name),
+    url: issue.url,
+    repository: issue.repository.nameWithOwner as Repository,
+    blockedBy: issue.blockedBy.nodes.map((blocker) => ({
+      key: String(blocker.number) as CardKey,
+      state: stateByIssueId.get(blocker.id) ?? "",
+    })),
+    parent: toParent(issue.parent, stateByIssueId),
+    hasSubCards: issue.subIssues.nodes.length > 0,
+  };
+}
+
+/** The parent spec of a card, with its key and the state its item holds on the project (none when it is outside it). */
+function toParent(parent: IssueContent["parent"], stateByIssueId: Map<string, string>): Parent | undefined {
+  return parent ? { id: parent.id as CardId, key: String(parent.number) as CardKey, state: stateByIssueId.get(parent.id) ?? "" } : undefined;
 }
 
 /** A trigger-state card already owned is left alone; a leftover `Driver` names the dispatcher's own claim. */

@@ -63,6 +63,8 @@ function issueItem(overrides: {
   labels?: string[];
   assignees?: string[];
   blockedBy?: { id: string; number: number }[];
+  parent?: { id: string; number: number } | null;
+  subIssues?: { id: string; number: number }[];
   repo?: string;
   status?: string | null;
   driver?: string | null;
@@ -75,6 +77,8 @@ function issueItem(overrides: {
     labels = ["ready-for-agent"],
     assignees = [],
     blockedBy = [],
+    parent = null,
+    subIssues = [],
     repo = "Sy1v4in/psst",
     status = "Ready",
     driver = null,
@@ -94,6 +98,8 @@ function issueItem(overrides: {
           assignees: { nodes: assignees.map((login) => ({ login })) },
           repository: { nameWithOwner: repo },
           blockedBy: { nodes: blockedBy },
+          parent,
+          subIssues: { nodes: subIssues },
         };
   return {
     id: `item-${number}`,
@@ -338,6 +344,121 @@ describe("GitHubBoard", () => {
     expect(cards.find((card) => card.key === "7")?.blockedBy).toEqual([{ key: "2", state: "Ready" }]);
     expect(cards.find((card) => card.key === "8")?.blockedBy).toEqual([{ key: "99", state: "" }]);
     expect(cards.find((card) => card.key === "2")?.blockedBy).toEqual([]);
+  });
+
+  it("reports its parent spec and whether it has sub-cards, staged by the project's Status", async () => {
+    const { board } = fakeGitHub({
+      ProjectFields: [projectFields],
+      ListItems: [
+        itemsPage([
+          // Issue 3 is a sub-card of issue 1; issue 1 has sub-issues 3 and 4.
+          issueItem({ number: 3, parent: { id: "issue-1", number: 1 } }),
+          issueItem({ number: 1, status: "In progress", subIssues: [{ id: "issue-3", number: 3 }, { id: "issue-4", number: 4 }] }),
+          issueItem({ number: 4, status: "Done" }),
+        ]),
+      ],
+    });
+
+    const { cards } = await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"], label: "ready-for-agent" });
+
+    expect(cards.find((card) => card.key === "3")).toMatchObject({
+      parent: { id: "issue-1", key: "1", state: "In progress" },
+      hasSubCards: false,
+    });
+    expect(cards.find((card) => card.key === "1")).toMatchObject({ parent: undefined, hasSubCards: true });
+  });
+
+  it("reads one card by id for judging a sub-card's spec, staging it by its item's Status", async () => {
+    const { board, calls } = fakeGitHub({
+      ProjectFields: [projectFields],
+      ListItems: [
+        itemsPage([issueItem({ number: 1, status: "In progress" })]),
+      ],
+      ReadCard: [
+        {
+          data: {
+            node: {
+              id: "issue-3",
+              number: 3,
+              title: "Build the thing",
+              body: "Details",
+              url: "https://github.com/Sy1v4in/psst/issues/3",
+              labels: { nodes: [{ name: "ready-for-agent" }] },
+              assignees: { nodes: [] },
+              repository: { nameWithOwner: "Sy1v4in/psst" },
+              blockedBy: { nodes: [] },
+              parent: { id: "issue-1", number: 1 },
+              subIssues: { nodes: [] },
+            },
+          },
+        },
+      ],
+    });
+
+    const card = await board.readCard(cardId("issue-3"));
+
+    expect(card).toMatchObject({ id: "issue-3", key: "3", state: "", hasSubCards: false, parent: { id: "issue-1", key: "1", state: "In progress" } });
+    expect(calls.some((call) => call.query.includes("ReadCard"))).toBe(true);
+  });
+
+  it("returns a spec's sub-issues in every state as its sub-cards, whatever their labels", async () => {
+    const { board, calls } = fakeGitHub({
+      ProjectFields: [projectFields],
+      ListItems: [
+        itemsPage([
+          issueItem({ number: 1, status: "In progress" }),
+          issueItem({ number: 3, status: "Ready" }),
+          issueItem({ number: 4, status: "Done" }),
+        ]),
+      ],
+      SubCards: [
+        {
+          data: {
+            node: {
+              subIssues: {
+                nodes: [
+                  {
+                    id: "issue-3",
+                    number: 3,
+                    title: "Build the thing",
+                    body: "Details",
+                    url: "https://github.com/Sy1v4in/psst/issues/3",
+                    labels: { nodes: [{ name: "ready-for-agent" }] },
+                    assignees: { nodes: [] },
+                    repository: { nameWithOwner: "Sy1v4in/psst" },
+                    blockedBy: { nodes: [] },
+                    parent: { id: "issue-1", number: 1 },
+                    subIssues: { nodes: [] },
+                  },
+                  {
+                    id: "issue-4",
+                    number: 4,
+                    title: "Build the other thing",
+                    body: "Details",
+                    url: "https://github.com/Sy1v4in/psst/issues/4",
+                    labels: { nodes: [] },
+                    assignees: { nodes: [] },
+                    repository: { nameWithOwner: "Sy1v4in/psst" },
+                    blockedBy: { nodes: [] },
+                    parent: { id: "issue-1", number: 1 },
+                    subIssues: { nodes: [] },
+                  },
+                ],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            },
+          },
+        },
+      ],
+    });
+
+    const subCards = await board.subCards(cardId("issue-1"));
+
+    expect(subCards.map((card) => [card.key, card.state, card.labels, card.parent?.key])).toEqual([
+      ["3", "Ready", ["ready-for-agent"], "1"],
+      ["4", "Done", [], "1"],
+    ]);
+    expect(calls.some((call) => call.query.includes("SubCards"))).toBe(true);
   });
 
   it("surfaces GraphQL errors", async () => {

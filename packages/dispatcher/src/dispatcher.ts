@@ -20,6 +20,9 @@ import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
 /** The ignored reasons only the dispatcher can judge: the board knows nothing of them. */
 const UNSUPPORTED_TARGET = "sandbox target not supported by the rule's harness" satisfies IgnoredReason;
 const OPEN_BLOCKER = "open blocker" satisfies IgnoredReason;
+const NESTED_SPEC = "nested spec" satisfies IgnoredReason;
+const SPEC_WITHOUT_AUTOPILOT = "spec without autopilot" satisfies IgnoredReason;
+const PUBLISHING_DISABLED = "publishing disabled" satisfies IgnoredReason;
 
 /**
  * Where a running agent's activity goes: its run's timeline (agent events), the values to redact from it, and,
@@ -164,7 +167,9 @@ export class Dispatcher {
       try {
         const claimedBy = this.ruleByClaim.get(card.state);
         if (claimedBy) {
-          await this.staleClaim(card, claimedBy);
+          // A spec in its claim state is never a stale claim: no agent is handed a spec, and it stays live
+          // while any of its sub-cards is not done (chaining and closing come in later tickets).
+          if (!card.hasSubCards) await this.staleClaim(card, claimedBy);
           continue;
         }
         const rule = this.ruleByTrigger.get(card.state);
@@ -173,6 +178,31 @@ export class Dispatcher {
         // state is an ignored card, and is claimed on the first tick after its last blocker reaches that state.
         if (card.blockedBy.some((blocker) => blocker.state !== this.config.doneState)) {
           ignored.push(verdictOn(card, "ignored", { reason: OPEN_BLOCKER }));
+          continue;
+        }
+        // The structure the board reports, judged here in one place: a sub-card with sub-cards is a nested spec,
+        // a spec in a trigger state without autopilot waits for a human to switch it on, and a spec or sub-card
+        // whose repository does not publish can never land its work.
+        if (card.parent !== undefined && card.hasSubCards) {
+          ignored.push(verdictOn(card, "ignored", { reason: NESTED_SPEC }));
+          continue;
+        }
+        if (card.hasSubCards && !card.labels.includes(this.config.autopilotLabel)) {
+          ignored.push(verdictOn(card, "ignored", { reason: SPEC_WITHOUT_AUTOPILOT }));
+          continue;
+        }
+        if ((card.hasSubCards || card.parent !== undefined) && this.publisher === undefined) {
+          ignored.push(verdictOn(card, "ignored", { reason: PUBLISHING_DISABLED }));
+          continue;
+        }
+        if (card.hasSubCards) {
+          // A spec with autopilot is claimed into its claim state: no ownership markers, no builder, a comment.
+          try {
+            await this.claimSpec(card, rule);
+          } catch (error) {
+            waiting.push(verdictOn(card, "waiting", { reason: `claim failed: ${firstLine(describe(error))}` }));
+            throw error;
+          }
           continue;
         }
         const target: SandboxTarget = card.labels.includes(this.config.cloudLabel) ? "cloud" : "local";
@@ -293,6 +323,21 @@ export class Dispatcher {
     const { label } = this.config;
     if (label !== undefined && !card.labels.includes(label)) return `card in "${card.state}" no longer carries the label gate "${label}"`;
     return `card in "${card.state}" no longer qualifies for the dispatcher`;
+  }
+
+  /**
+   * Claims a spec from its trigger state: moves it to its claim state and announces it, without ownership
+   * markers and without a builder. No agent is handed a spec, so there is no assignee and no Driver to set.
+   */
+  private async claimSpec(card: Card, rule: Rule): Promise<void> {
+    await this.board.moveCard(card.id, rule.claim);
+    try {
+      await this.board.comment(card.id, formatSpecStarted(card, rule.claim), rule.role);
+    } catch (error) {
+      // Like the ownership markers, the announcement must not lose the claim.
+      this.log.warn(`${card.key}: could not announce the spec: ${describe(error)}`);
+    }
+    this.log.info(`${card.key}: spec "${rule.trigger}" -> "${rule.claim}" (no builder)`);
   }
 
   /**
@@ -504,6 +549,11 @@ export function formatOutcome(outcome: AgentOutcome, prUrl: string | null = null
 function formatRunStarted(runId: RunId | undefined, driver: string, target: SandboxTarget): string {
   const lines = [runId ? `**Run started:** \`${runId}\`` : "**Run started**", `**Driver:** \`${driver}\``, `**Sandbox:** ${target}`];
   return lines.join("\n");
+}
+
+/** A spec's claim names no driver and no sandbox: no agent is handed a spec, so there is nothing to announce but it started. */
+function formatSpecStarted(card: Card, claim: string): string {
+  return `**Spec started:** \`${card.key}\` -> \`${claim}\`\nThis card has sub-cards and is never built as a unit; its sub-cards carry the work.`;
 }
 
 function verdictOn(card: Card, verdict: CardVerdict["verdict"], details: Pick<CardVerdict, "reason" | "runId">): CardVerdict {

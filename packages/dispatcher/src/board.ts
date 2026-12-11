@@ -6,6 +6,9 @@ export type CardId = string & { readonly __brand: "CardId" };
 /** A card that must be `Done` before this card can start, as its board reports it. */
 export type Blocker = { key: CardKey; state: string };
 
+/** A card's parent spec, as the board reports it: the spec's id, key and current state. */
+export type Parent = { id: CardId; key: CardKey; state: string };
+
 export type Card = {
   id: CardId;
   /** Human-readable key shown on the board, e.g. "MEN-123" or "12". Used to name branches. */
@@ -19,6 +22,10 @@ export type Card = {
   url?: string;
   /** The cards, with their current state, that must be `Done` before this one can start. */
   blockedBy: Blocker[];
+  /** The spec this card belongs to, when it is a sub-card. A spec is recognized by its structure, never by a label. */
+  parent?: Parent;
+  /** Whether the card has sub-cards of its own: then it is a spec, whatever its labels. */
+  hasSubCards: boolean;
 };
 
 export type CardQuery = {
@@ -35,11 +42,16 @@ export type CardQuery = {
 /**
  * The conditions of the dispatch predicate a board can judge. When several fail, the first one in this order is
  * named: the label gate, then the repository, then the ownership markers, the dispatcher's `Driver` before the assignee.
- * The dispatcher's own reasons -- the sandbox target and the open blockers -- are judged after it, never here.
+ * The dispatcher's own reasons -- the sandbox target, the open blockers and the spec structure -- are judged after it,
+ * never here.
  */
 export type IgnoredReason = Exclude<
   VerdictIgnoredReason,
-  "sandbox target not supported by the rule's harness" | "open blocker"
+  | "sandbox target not supported by the rule's harness"
+  | "open blocker"
+  | "nested spec"
+  | "spec without autopilot"
+  | "publishing disabled"
 >;
 
 /** A trigger-state card the dispatcher must not take, and the condition it misses. */
@@ -78,4 +90,8 @@ export interface Board {
    * Boards without ownership markers omit it and the dispatcher skips it.
    */
   claim?(cardId: CardId, driver: string): Promise<void>;
+  /** A spec's sub-cards, in every state, whatever their labels. */
+  subCards(cardId: CardId): Promise<Card[]>;
+  /** One card by id, so that a sub-card's spec can be judged. */
+  readCard(cardId: CardId): Promise<Card>;
 }
