@@ -9,10 +9,10 @@ The stale-claim rule for an interrupted closing run still applies before closing
 
 **Blocked by:** 12
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `undelivered` reports commits absent from the base, and nothing for a branch already contained in the base or missing (real git repositories)
-- [ ] A spec whose sub-cards were all built without autopilot moves to `Done` with its comment once they are all `Done`, and no closing run starts
-- [ ] A spec that mixed both modes, with an integrated sub-card not in `main`, closes into its single pull request and moves to `In review`
-- [ ] A spec under autopilot closes exactly as today
-- [ ] Without publishing, a spec whose sub-cards are all `Done` moves to `Done`
+- [x] `undelivered` reports commits absent from the base, and nothing for a branch already contained in the base or missing (real git repositories)
+- [x] A spec whose sub-cards were all built without autopilot moves to `Done` with its comment once they are all `Done`, and no closing run starts
+- [x] A spec that mixed both modes, with an integrated sub-card not in `main`, closes into its single pull request and moves to `In review`
+- [x] A spec under autopilot closes exactly as today
+- [x] Without publishing, a spec whose sub-cards are all `Done` moves to `Done`

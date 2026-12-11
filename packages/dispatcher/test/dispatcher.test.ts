@@ -139,6 +139,8 @@ class FakeIntegration implements IntegrationBranches {
   landings: (Landing | Error)[] = [];
   /** What the next closing pushes return, in order; then every close pushes. */
   closings: (Closing | Error)[] = [];
+  /** Whether the integration branch holds work the base does not; a spec under autopilot integrated some. */
+  undeliveredWork = true;
   ensureFailure?: Error;
   resetFailure?: Error;
 
@@ -162,6 +164,11 @@ class FakeIntegration implements IntegrationBranches {
     const next = this.landings.shift() ?? { status: "landed", commits: ["fedcba9876543210"] };
     if (next instanceof Error) throw next;
     return next;
+  }
+
+  async undelivered(name: string): Promise<boolean> {
+    this.calls.push(`undelivered ${name}`);
+    return this.undeliveredWork;
   }
 
   async close(name: string): Promise<Closing> {
@@ -2023,8 +2030,9 @@ describe("Closing a finished spec", () => {
     expect(run.job.rule.role).toBe("reviewer");
     expect(run.job.rule.promptFile).toMatch(/prompts\/reviewer\.md$/);
     expect(run.job).toMatchObject({ branch: "agent/men-9", base: "origin/agent/men-9", promptArgs: { BASE_BRANCH: "origin/main" } });
-    // The reviewer starts from the fetched tip, never from what a previous closing left on the host's copy of the branch.
-    expect(integration.calls).toEqual(["refresh agent/men-9", "reset agent/men-9"]);
+    // Closing starts only for undelivered work, and the reviewer from the fetched tip, never from what a previous
+    // closing left on the host's copy of the branch.
+    expect(integration.calls).toEqual(["undelivered agent/men-9", "refresh agent/men-9", "reset agent/men-9"]);
     expect(base.refreshes).toBe(1);
     const { run: record, timeline } = (await reader.readRun("acme/menu/MEN-9/1")) ?? { run: undefined, timeline: [] };
     expect(record).toMatchObject({ role: "reviewer", branch: "agent/men-9" });
@@ -2308,6 +2316,142 @@ describe("Closing a finished spec", () => {
 
     expect(board.card(cardId("9")).state).toBe("In Progress");
     expect(runner.runsFor("9").map((run) => run.job.rule.role)).toEqual(["reviewer"]);
+  });
+});
+
+describe("A finished spec ends by what it has left to deliver", () => {
+  const SPEC_DONE =
+    "**Spec done:** `MEN-9` -> `Done`\nEvery sub-card is done and nothing is left to deliver: its sub-cards were delivered through their own pull requests.";
+
+  it("moves a spec whose sub-cards were all built without autopilot to Done with a comment, starting no closing run", async () => {
+    const { publisher, integration } = publishing();
+    integration.undeliveredWork = false;
+    const { board, runner, reader, dispatcher } = setup(
+      specWithoutAutopilot("In Progress", subCard("1", { state: "Done" }), subCard("2", { state: "Done" })),
+      config(),
+      { publisher, integration },
+    );
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("9")).state).toBe("Done");
+    expect(board.comments.map((comment) => comment.markdown)).toEqual([SPEC_DONE]);
+    expect(integration.calls).toEqual(["undelivered agent/men-9"]);
+    expect(runner.runs).toEqual([]);
+    expect(publisher.calls).toEqual([]);
+    expect(await reader.listRuns()).toEqual([]);
+  });
+
+  it("waits while any of its sub-cards is not Done", async () => {
+    const { publisher, integration } = publishing();
+    integration.undeliveredWork = false;
+    const { board, dispatcher } = setup(
+      specWithoutAutopilot("In Progress", subCard("1", { state: "Done" }), subCard("2", { state: "In Review" })),
+      config(),
+      { publisher, integration },
+    );
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(integration.calls).toEqual([]);
+  });
+
+  it("leaves a spec the board reads no sub-card for in its claim state", async () => {
+    const { publisher, integration } = publishing();
+    integration.undeliveredWork = false;
+    const { board, runner, dispatcher } = setup(specWithoutAutopilot("In Progress"), config(), { publisher, integration });
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(board.comments).toEqual([]);
+    expect(runner.runs).toEqual([]);
+  });
+
+  it("fetches the base once in a tick that both weighs a finished spec and starts a card", async () => {
+    const { publisher, integration } = publishing();
+    integration.undeliveredWork = false;
+    const { base, runner, dispatcher } = setup(
+      [...specWithoutAutopilot("In Progress", subCard("1", { state: "Done" })), card("2")],
+      config(),
+      { publisher, integration },
+    );
+
+    await dispatcher.tick();
+
+    expect(base.refreshes).toBe(1);
+    expect(runner.runFor("2").refreshesBefore).toBe(1);
+  });
+
+  it("moves a spec to Done even when no slot is free", async () => {
+    const { publisher, integration } = publishing();
+    integration.undeliveredWork = false;
+    const { board, runner, dispatcher } = setup(
+      [card("1"), ...specWithoutAutopilot("In Progress", subCard("2", { state: "Done" }))],
+      config({ maxConcurrent: 1 }),
+      { publisher, integration },
+    );
+
+    await dispatcher.tick();
+
+    expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1"]);
+    expect(board.card(cardId("9")).state).toBe("Done");
+  });
+
+  it("closes a spec that mixed both modes into its single pull request while its integration branch holds work main does not", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(
+      specWithoutAutopilot("In Progress", subCard("1", { state: "Done" }), subCard("2", { state: "Done" })),
+      config(),
+      { publisher, integration },
+    );
+    await dispatcher.tick();
+
+    expect(runner.runFor("9").job.rule.role).toBe("reviewer");
+    (await reviewed(runner)).finish(outcome("done", "Rebased and green."));
+    await dispatcher.idle();
+
+    expect(publisher.calls.map((call) => call.card.id)).toEqual(["9"]);
+    expect(board.card(cardId("9")).state).toBe("In Review");
+  });
+
+  it("moves a spec whose sub-cards are all Done to Done on a repository that does not publish", async () => {
+    const { board, runner, dispatcher } = setup(specWithoutAutopilot("In Progress", subCard("1", { state: "Done" })));
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("9")).state).toBe("Done");
+    expect(board.comments.map((comment) => comment.markdown)).toEqual([SPEC_DONE]);
+    expect(runner.runs).toEqual([]);
+  });
+
+  it("moves a spec to Done even when its latest closing run was interrupted, since no closing would start", async () => {
+    const { publisher, integration } = publishing();
+    integration.undeliveredWork = false;
+    const dir = recordsDir();
+    const writer = new RecordsWriter({ dir });
+    const { board, dispatcher } = setup(specWithoutAutopilot("In Progress", subCard("1", { state: "Done" })), config(), {
+      publisher,
+      integration,
+      writer,
+    });
+    await writer.openRun({
+      repository: "acme/menu" as Repository,
+      cardKey: "MEN-9" as CardKey,
+      cardTitle: "Card 9",
+      boardId: BOARD_ID,
+      role: "integrator",
+      harness: "claude",
+      model: "sonnet",
+      target: "local",
+      branch: "agent/men-9",
+    });
+    await writer.closeOpenRuns(BOARD_ID);
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("9")).state).toBe("Done");
   });
 });
 

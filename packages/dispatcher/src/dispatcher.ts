@@ -92,6 +92,11 @@ export interface IntegrationBranches {
    * the caller restarts the integrator from the new tip. Any other push failure is thrown.
    */
   close(name: string): Promise<Closing>;
+  /**
+   * Fetches the branch and tells whether it holds commits the fetched base does not: work integrated under autopilot
+   * and not shipped yet. A missing branch holds none.
+   */
+  undelivered(name: string): Promise<boolean>;
 }
 
 export type Logger = Pick<Console, "info" | "warn" | "error">;
@@ -219,8 +224,10 @@ export class Dispatcher {
     const { cards } = listing;
     this.cancelMovedCards(listing);
 
-    // Shared by every start of this tick, and only made when one happens: an idle tick never reaches the remote.
+    // Shared by every start of this tick and every finished spec it weighs, and only made when one happens: an idle
+    // tick never reaches the remote.
     let baseRefreshed: Promise<void> | undefined;
+    const refreshBaseOnce = () => (baseRefreshed ??= this.refreshBase());
     // The specs this tick moved to their claim state: the listing still shows them where they were.
     const claimedSpecs = new Set<CardId>();
     const waiting: CardVerdict[] = [];
@@ -238,10 +245,11 @@ export class Dispatcher {
             continue;
           }
           // A spec in its claim state is reconciled every tick: with autopilot its frontier is promoted, it stays
-          // live while any sub-card is not done, and once every sub-card is done and no closing run is alive, closing
-          // starts. Unless the spec's latest closing run was interrupted: then it is a stale claim, moved to Blocked.
+          // live while any sub-card is not done, and once every sub-card is done and no closing run is alive, it moves
+          // to Done when nothing is left to deliver, or closing starts. Unless, with work to deliver, the spec's latest
+          // closing run was interrupted: then it is a stale claim, moved to Blocked.
           try {
-            await this.reconcileSpec(card, claimedBy);
+            await this.reconcileSpec(card, claimedBy, refreshBaseOnce);
           } catch (error) {
             this.log.error(`${card.key}: ${describe(error)}`);
           }
@@ -294,7 +302,7 @@ export class Dispatcher {
           continue;
         }
         try {
-          await (baseRefreshed ??= this.refreshBase());
+          await refreshBaseOnce();
         } catch (error) {
           // A failed refresh leaves the card in its trigger state: no agent ever starts on stale code.
           waiting.push(verdictOn(card, "waiting", { reason: "base fetch failing" }));
@@ -473,23 +481,54 @@ export class Dispatcher {
   /**
    * Reconciles a spec in its claim state, once per tick. While it carries autopilot its frontier is promoted, and
    * removing the label only stops the promotion: running sub-cards finish. While any sub-card is not done the spec
-   * stays live, never a stale claim. Once every sub-card is done, closing starts unless the spec's latest closing run
-   * was interrupted: a restart never resumes closing on its own, so the spec is a stale claim, moved to Blocked
-   * (ADR 0002). Once this process has claimed the spec again, that interrupted run predates the human's move and
-   * closing restarts. A closing run already alive was skipped by the tick's running-cards check.
+   * stays live, never a stale claim. Once every sub-card is done, what the spec still has to deliver decides how it
+   * ends, not its mode, which may have changed along the way. With nothing to deliver (every slice reached the base
+   * through its own pull request, or the repository does not publish) it moves to the done state. With undelivered
+   * work, closing starts unless the spec's latest closing run was interrupted: a restart never resumes closing on its
+   * own, so the spec is a stale claim, moved to Blocked (ADR 0002). Once this process has claimed the spec again, that
+   * interrupted run predates the human's move and closing restarts. A closing run already alive was skipped by the
+   * tick's running-cards check.
    */
-  private async reconcileSpec(card: Card, rule: Rule): Promise<void> {
+  private async reconcileSpec(card: Card, rule: Rule, refreshBase: () => Promise<void>): Promise<void> {
     const subCards = await this.board.subCards(card.id);
     if (card.autopilot) await this.promoteFrontier(subCards, rule.trigger);
+    if (subCards.length === 0) {
+      // The board said the card has sub-cards, then read none: an empty read must never finish the spec.
+      this.log.warn(`${card.key}: the board lists no sub-card for this spec, leaving it in "${card.state}"`);
+      return;
+    }
     if (subCards.some((sub) => sub.state !== this.config.doneState)) return;
+    const integration = this.publisher ? this.integration : undefined;
+    if (!integration || !(await this.holdsUndelivered(card, integration, refreshBase))) {
+      await this.finishSpec(card, rule);
+      return;
+    }
     const latest = await this.records.latestRun(card.repository, card.key);
     if (latest?.outcome === "interrupted" && !this.specsClaimedHere.has(card.id)) {
       await this.staleClaim(card, rule);
       return;
     }
     if (this.running.size >= this.config.maxConcurrent) return; // waits for a slot like any run
-    if (!this.integration || !this.publisher) return; // specs only reach here on a publishing repository
-    await this.startClosing(card, rule, this.integration);
+    await this.startClosing(card, rule, integration);
+  }
+
+  /** Whether the spec's integration branch holds commits the base does not, both fetched this tick. */
+  private async holdsUndelivered(card: Card, integration: IntegrationBranches, refreshBase: () => Promise<void>): Promise<boolean> {
+    await refreshBase();
+    return integration.undelivered(integrationBranchOf(card));
+  }
+
+  /** Moves a spec with nothing left to deliver to the done state and says why: no closing run, no pull request. */
+  private async finishSpec(card: Card, rule: Rule): Promise<void> {
+    const { doneState } = this.config;
+    await this.board.moveCard(card.id, doneState);
+    try {
+      await this.board.comment(card.id, formatSpecDone(card, doneState), rule.role);
+    } catch (error) {
+      // The spec is done either way: a lost comment must not leave it to be finished again.
+      this.log.warn(`${card.key}: could not announce the spec is done: ${describe(error)}`);
+    }
+    this.log.info(`${card.key}: spec -> "${doneState}" (nothing left to deliver)`);
   }
 
   /**
@@ -526,9 +565,8 @@ export class Dispatcher {
   private async startClosing(card: Card, rule: Rule, integration: IntegrationBranches): Promise<void> {
     const reviewer = closingReviewerRule(rule);
     const name = integrationBranchOf(card);
-    // The reviewer starts from the integration branch as it is now, and diffs it against the base as it is now.
+    // The reviewer starts from the integration branch as it is now, and diffs it against the base fetched this tick.
     const fetched = await integration.refresh(name);
-    await this.refreshBase();
     const job: RunningJob = {
       card,
       rule: reviewer,
@@ -1043,6 +1081,14 @@ function formatRunStarted(runId: RunId | undefined, driver: string, target: Sand
 /** A spec's claim names no driver and no sandbox: no agent is handed a spec, so there is nothing to announce but it started. */
 function formatSpecStarted(card: Pick<Card, "key">, claim: string): string {
   return `**Spec started:** \`${card.key}\` -> \`${claim}\`\nThis card has sub-cards and is never built as a unit; its sub-cards carry the work.`;
+}
+
+/** A spec with nothing left to deliver ends without a pull request of its own: its sub-cards carried theirs. */
+function formatSpecDone(card: Pick<Card, "key">, doneState: string): string {
+  return (
+    `**Spec done:** \`${card.key}\` -> \`${doneState}\`\n` +
+    "Every sub-card is done and nothing is left to deliver: its sub-cards were delivered through their own pull requests."
+  );
 }
 
 /** Closing announces what it is about to do, in a "Run started"-like comment from its first run, the reviewer's. */
