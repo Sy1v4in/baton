@@ -28,16 +28,6 @@ const LIST_ISSUES = `
     }
   }`;
 
-const READ_CARD = `
-  query ReadCard($id: String!) {
-    issue(id: $id) {
-      id identifier title description url state { name } labels { nodes { name } }
-      inverseRelations(first: 50) { nodes { type issue { id identifier state { name } } } }
-      parent { id identifier state { name } }
-      children(first: 50) { nodes { id } }
-    }
-  }`;
-
 const READ_SUB_CARDS = `
   query ReadSubCards($id: String!, $first: Int!, $after: String) {
     issue(id: $id) {
@@ -160,12 +150,6 @@ export class LinearBoard implements Board {
     const body = `**[agent:${author}]**\n\n${markdown}`;
     const data = await this.request<{ commentCreate: { success: boolean } }>(CREATE_COMMENT, { issueId: cardId, body });
     if (!data.commentCreate.success) throw new Error(`Linear refused the comment on ${cardId}`);
-  }
-
-  /** One card by id, so that a sub-card's spec can be judged. */
-  async readCard(cardId: CardId): Promise<Card> {
-    const data = await this.request<{ issue: IssueNode }>(READ_CARD, { id: cardId });
-    return toCard(data.issue, this.repository);
   }
 
   /** A spec's sub-cards, in every state, whatever their labels: its children, following every page. */

@@ -95,6 +95,4 @@ export interface Board {
   claim?(cardId: CardId, driver: string): Promise<void>;
   /** A spec's sub-cards, in every state, whatever their labels. */
   subCards(cardId: CardId): Promise<Card[]>;
-  /** One card by id, so that a sub-card's spec can be judged. */
-  readCard(cardId: CardId): Promise<Card>;
 }
