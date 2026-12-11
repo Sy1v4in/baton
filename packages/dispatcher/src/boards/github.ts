@@ -35,6 +35,7 @@ const LIST_ITEMS = `
                 labels(first: 30) { nodes { name } }
                 assignees(first: 30) { nodes { login } }
                 repository { nameWithOwner }
+                blockedBy(first: 50) { nodes { id number } }
               }
             }
             status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
@@ -96,6 +97,7 @@ type IssueContent = {
   labels: { nodes: { name: string }[] };
   assignees: { nodes: { login: string }[] };
   repository: { nameWithOwner: string };
+  blockedBy: { nodes: { id: string; number: number }[] };
 };
 
 type ItemNode = {
@@ -150,10 +152,12 @@ export class GitHubBoard implements Board {
 
   async listCards(query: CardQuery): Promise<CardListing> {
     const wantedRepo = `${this.owner}/${this.repo}`;
-    const cards: Card[] = [];
-    const ignored: IgnoredCard[] = [];
-    const departed: Card[] = [];
     const running = new Set(query.running ?? []);
+    // Every issue of the project, in any state: a blocker's own state is its Status field value here, so map them
+    // before judging the cards. A blocker issue the project does not hold (outside this board) is left without a
+    // state, which the dispatcher reads as an open blocker.
+    const stateByIssueId = new Map<string, string>();
+    const items: { item: ItemNode; issue: IssueContent; state: string }[] = [];
     let cursor: string | null = null;
     do {
       const data = await this.request<ItemsPayload>(LIST_ITEMS, {
@@ -166,35 +170,47 @@ export class GitHubBoard implements Board {
         const issue = item.content?.__typename === "Issue" ? item.content : null;
         if (!issue) continue;
         const state = item.status?.name ?? "";
-        const trigger = query.triggerStates.includes(state);
-        const watched = trigger || query.claimStates.includes(state);
-        if (!watched && !running.has(issue.id as CardId)) continue;
-        const card: Card = {
-          id: issue.id as CardId,
-          key: String(issue.number) as CardKey,
-          title: issue.title,
-          description: issue.body ?? "",
-          state,
-          labels: issue.labels.nodes.map((label) => label.name),
-          url: issue.url,
-          repository: issue.repository.nameWithOwner as Repository,
-        };
-        const reason = missedCondition(card, query.label, wantedRepo);
-        // In a claim state, only the dispatcher's own cards matter: an owned card there is its agent at work.
-        const missed = trigger ? (reason ?? ownership(issue, item)) : reason;
-        if (trigger && missed) {
-          ignored.push({ ...card, reason: missed });
-          continue;
-        }
-        if (!watched || missed) {
-          if (running.has(issue.id as CardId)) departed.push(card);
-          continue;
-        }
-        this.itemIdByIssueId.set(issue.id as CardId, item.id);
-        cards.push(card);
+        stateByIssueId.set(issue.id, state);
+        items.push({ item, issue, state });
       }
       cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
     } while (cursor !== null);
+
+    const cards: Card[] = [];
+    const ignored: IgnoredCard[] = [];
+    const departed: Card[] = [];
+    for (const { item, issue, state } of items) {
+      const trigger = query.triggerStates.includes(state);
+      const watched = trigger || query.claimStates.includes(state);
+      if (!watched && !running.has(issue.id as CardId)) continue;
+      const card: Card = {
+        id: issue.id as CardId,
+        key: String(issue.number) as CardKey,
+        title: issue.title,
+        description: issue.body ?? "",
+        state,
+        labels: issue.labels.nodes.map((label) => label.name),
+        url: issue.url,
+        repository: issue.repository.nameWithOwner as Repository,
+        blockedBy: issue.blockedBy.nodes.map((blocker) => ({
+          key: String(blocker.number) as CardKey,
+          state: stateByIssueId.get(blocker.id) ?? "",
+        })),
+      };
+      const reason = missedCondition(card, query.label, wantedRepo);
+      // In a claim state, only the dispatcher's own cards matter: an owned card there is its agent at work.
+      const missed = trigger ? (reason ?? ownership(issue, item)) : reason;
+      if (trigger && missed) {
+        ignored.push({ ...card, reason: missed });
+        continue;
+      }
+      if (!watched || missed) {
+        if (running.has(issue.id as CardId)) departed.push(card);
+        continue;
+      }
+      this.itemIdByIssueId.set(issue.id as CardId, item.id);
+      cards.push(card);
+    }
     return { cards, ignored, departed };
   }
 
@@ -298,7 +314,7 @@ export const github: BoardModule = {
     return {
       id: `github:${owner}/projects/${projectNumber}` as BoardId,
       description: `GitHub project #${projectNumber} on ${owner}/${repo}`,
-      defaults: { claim: "In progress", success: "In review", label: "ready-for-agent" },
+      defaults: { claim: "In progress", success: "In review", label: "ready-for-agent", done: "Done" },
       // The card is an issue of the repository the pull request is opened on.
       cardReference: (card) => `#${card.key}`,
       async open() {

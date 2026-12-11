@@ -16,6 +16,7 @@ function card(number = 7): Card {
     labels: ["ready-for-agent"],
     url: `https://github.com/Sy1v4in/psst/issues/${number}`,
     repository: "Sy1v4in/psst" as Repository,
+    blockedBy: [],
   };
 }
 

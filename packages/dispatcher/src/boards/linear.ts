@@ -164,6 +164,8 @@ function toCard(issue: IssueNode, repository: Repository): Card {
     labels: issue.labels.nodes.map((label) => label.name),
     url: issue.url,
     repository,
+    // Linear blockers arrive in a later ticket; every card reports none until then.
+    blockedBy: [],
   };
 }
 
@@ -180,7 +182,7 @@ export const linear: BoardModule = {
     return {
       id: `linear:${teamKey}` as BoardId,
       description: `Linear team ${teamKey}`,
-      defaults: { claim: "In Progress", success: "In Review", label: "agent" },
+      defaults: { claim: "In Progress", success: "In Review", label: "agent", done: "Done" },
       // Linear links a pull request to the issue whose identifier follows a magic word such as "Part of".
       cardReference: (card) => card.key,
       async open(repoPath) {

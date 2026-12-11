@@ -105,6 +105,7 @@ describe("loadConfig with a GitHub board", () => {
       success: "In review",
       failure: "Blocked",
     });
+    expect(config.dispatcher.doneState).toBe("Done");
   });
 
   it("honours AGENT_LABEL over the board default", () => {

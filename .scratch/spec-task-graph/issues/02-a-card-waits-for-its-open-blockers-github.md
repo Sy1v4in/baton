@@ -6,11 +6,14 @@ The GitHub adapter reports each card's blockers with their current state, and th
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The GitHub adapter maps a card's "blocked by" issues, with their state, onto the card (stubbed GraphQL, literal payloads)
-- [ ] A `Ready` card with a blocker not in the done state is ignored with `open blocker` and is never claimed
-- [ ] The same card is claimed on the first tick after its last blocker reaches the done state
-- [ ] `open blocker` is a valid ignored reason in the records and shows on the dashboard's Ignored column
-- [ ] The GitHub board's done state is part of its defaults; startup fails when the board has no such state
-- [ ] The GraphQL fields used were checked against the real project (noted in the commit or the ticket)
+- [x] The GitHub GraphQL `blockedBy`/`blocking` connection fields are proven readable against the real `psst` project (issue #3 is blocked by #2; both are items on the project)
+- [x] The GitHub adapter maps a card's "blocked by" issues, with their state, onto the card (stubbed GraphQL, literal payloads)
+- [x] A `Ready` card with a blocker not in the done state is ignored with `open blocker` and is never claimed
+- [x] The same card is claimed on the first tick after its last blocker reaches the done state
+- [x] `open blocker` is a valid ignored reason in the records and shows on the dashboard's Ignored column
+- [x] The GitHub board's done state is part of its defaults; startup fails when the board has no such state
+- [x] The GraphQL fields used were checked against the real project (noted in the commit or the ticket)
+
+**Landed:** the GitHub adapter reads each card's `blockedBy` issues (with their Status) from the project's items and maps them onto the card as `blockedBy`; the dispatcher reads a card's blockers after the board's own conditions and ignores it with `open blocker` while any blocker is not the board's done state, claiming it on the first tick after its last blocker reaches `Done`. `open blocker` is a valid ignored reason in the records and shows on the dashboard. Each board's defaults gain its done state (`Done` on GitHub and Linear) and `validateConfig` refuses a board without it. The GraphQL `blockedBy`/`blocking` connection fields were checked against the real `psst` project (issue #3 is blocked by #2). Verified with `npm run typecheck`, `npm test` (all green), including GitHub, dispatcher, rules and config tests.

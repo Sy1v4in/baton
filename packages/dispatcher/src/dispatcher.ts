@@ -17,8 +17,9 @@ import type { BaseRef } from "./base.ts";
 import type { Board, Card, CardId, CardListing, IgnoredCard } from "./board.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
 
-/** The ignored reason only the dispatcher can judge: the board knows nothing of harnesses. */
+/** The ignored reasons only the dispatcher can judge: the board knows nothing of them. */
 const UNSUPPORTED_TARGET = "sandbox target not supported by the rule's harness" satisfies IgnoredReason;
+const OPEN_BLOCKER = "open blocker" satisfies IgnoredReason;
 
 /**
  * Where a running agent's activity goes: its run's timeline (agent events), the values to redact from it, and,
@@ -168,6 +169,12 @@ export class Dispatcher {
         }
         const rule = this.ruleByTrigger.get(card.state);
         if (!rule) continue;
+        // Judged after the board's own conditions: a card in a trigger state whose blocker is not the board's done
+        // state is an ignored card, and is claimed on the first tick after its last blocker reaches that state.
+        if (card.blockedBy.some((blocker) => blocker.state !== this.config.doneState)) {
+          ignored.push(verdictOn(card, "ignored", { reason: OPEN_BLOCKER }));
+          continue;
+        }
         const target: SandboxTarget = card.labels.includes(this.config.cloudLabel) ? "cloud" : "local";
         // Checked before the claim: a run that cannot start must leave the card where the human can fix it.
         if (!this.runner.supports(rule, target)) {

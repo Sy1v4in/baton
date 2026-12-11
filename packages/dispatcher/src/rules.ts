@@ -24,6 +24,8 @@ export type DispatcherConfig = {
   /** Cards with this label run in the cloud sandbox instead of the local one. */
   cloudLabel: string;
   maxConcurrent: number;
+  /** The name of the board's done state: every state a blocker must reach before a card can start. */
+  doneState: string;
 };
 
 /**
@@ -40,6 +42,7 @@ export function validateConfig(config: DispatcherConfig, boardStates: string[]):
   if (!Number.isInteger(config.maxConcurrent) || config.maxConcurrent < 1) {
     problems.push(`maxConcurrent must be a positive integer, got ${config.maxConcurrent}`);
   }
+  if (!known.has(config.doneState)) problems.push(`the board has no done state "${config.doneState}"`);
 
   for (const rule of config.rules) {
     for (const state of [rule.trigger, rule.claim, rule.success, rule.failure]) {
