@@ -1,6 +1,7 @@
-import type { AgentProvider } from "@ai-hero/sandcastle";
 import type { ModelAccess } from "../model-access.ts";
 import type { Rule, SandboxTarget } from "../rules.ts";
+import type { ClaudeLaunch } from "./claude/index.ts";
+import type { PiLaunch } from "./pi/index.ts";
 
 /** The agent harnesses a rule can run on. */
 export type HarnessName = "claude" | "pi";
@@ -22,11 +23,26 @@ export type HarnessJob = {
    * operator's own harness home. Absent when the run is not recorded: the store keeps its default then.
    */
   transcriptDir?: string;
+  /**
+   * Whether the sandbox mounts the host paths the harness stages and exports the env pointing at them (local does,
+   * cloud does not). Without it, a harness stages nothing and its agent keeps its default config home.
+   */
+  hostStaging: boolean;
 };
 
+/** Where the agent's session store sits in the sandbox, and where the run captures it on the host. An absent side keeps the store's default. */
+export type SessionStore = { sandboxDir?: string; hostDir?: string };
+
 /**
- * A run the harness staged on the host. The runner mounts and exports what it asks for, builds the agent
- * once the sandbox env is known, and disposes of the staging when the run is over, whatever its outcome.
+ * The agent a run starts, as its harness resolved it (ADR 0010): the model id its CLI receives, the env it always
+ * gets, which wins over whatever the sandbox exports, and its session store. One variant per harness, holding only
+ * options of the agent's CLI, never how they were decided.
+ */
+export type AgentLaunch = ClaudeLaunch | PiLaunch;
+
+/**
+ * A run the harness staged on the host. The runner mounts and exports what it asks for, starts the agent it
+ * resolved, and disposes of the staging when the run is over, whatever its outcome.
  */
 export type PreparedRun = SandboxExtras & {
   /**
@@ -34,7 +50,7 @@ export type PreparedRun = SandboxExtras & {
    * redact exactly these, so every credential the harness injects must be in it, and nothing else of its env.
    */
   secrets: string[];
-  agent(env: Record<string, string>): AgentProvider;
+  launch: AgentLaunch;
   dispose(): Promise<void>;
 };
 
@@ -42,9 +58,8 @@ export type PreparedRun = SandboxExtras & {
 export type ToolCall = { tool: string; text: string };
 
 /**
- * The seam: everything harness-specific (config home, staged files, provider options, how the model is
- * reached, the format of its output) stays behind it. A harness holds its model access and resolves the
- * per-run credential itself.
+ * The seam: everything harness-specific (config home, staged files, CLI options, how the model is reached, the
+ * format of its output) stays behind it. A harness holds its model access and resolves the per-run credential itself.
  */
 export type Harness = {
   name: HarnessName;
@@ -52,8 +67,8 @@ export type Harness = {
   sandboxes: readonly SandboxTarget[];
   prepare(job: HarnessJob): Promise<PreparedRun>;
   /**
-   * The tool calls in one raw line of the agent's output that Sandcastle does not type itself (it only types
-   * `Bash`, `WebSearch`, `WebFetch` and `Agent`): file reads, edits, writes and searches. Never throws: a line
+   * The tool calls in one raw line of the agent's output that the runner does not type itself (Sandcastle only
+   * types `Bash`, `WebSearch`, `WebFetch` and `Agent`): file reads, edits, writes and searches. Never throws: a line
    * it does not understand holds no tool call.
    */
   parseRawLine(line: string): ToolCall[];

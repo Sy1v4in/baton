@@ -6,6 +6,7 @@ import type { AgentJob, AgentOutcome, AgentRunner, Logger, RunSink } from "../di
 import type { Harness, HarnessName, ToolCall } from "../harnesses/harness.ts";
 import type { Rule, SandboxTarget } from "../rules.ts";
 import { defaultSkillsPath, loadManifest } from "../skills.ts";
+import { agentFor } from "./agents.ts";
 import type { SandboxFactories } from "./sandboxes.ts";
 
 const agentResultSchema = z.object({
@@ -48,20 +49,21 @@ export class SandcastleRunner implements AgentRunner {
     }
     const skillsPath = this.options.skillsPath ?? defaultSkillsPath();
     const skills = { pool: join(skillsPath, "pool"), names: await loadManifest(skillsPath, rule.role) };
+    const sandboxTarget = this.options.sandboxes[target];
     // The transcript lands in the run's directory, out of the operator's own harness home.
     const prepared = await harness.prepare({
       rule,
       skills,
       checkout: { path: this.options.repoPath, baseRef: base },
+      hostStaging: sandboxTarget.hostStaging,
       ...(sink ? { transcriptDir: sink.transcriptDir } : {}),
     });
     try {
-      const sandbox = await this.options.sandboxes[target]({ mounts: prepared.mounts, env: prepared.env });
+      const sandbox = await sandboxTarget.create({ mounts: prepared.mounts, env: prepared.env });
       const stream = sink ? new StreamForwarder(sink, card.key, this.log, (line) => harness.parseRawLine(line)) : undefined;
       try {
         // The sandbox decides which of the harness's env it exports (cloud drops host paths).
-        const sandboxEnv = sandbox.agentEnv ?? {};
-        const agent = prepared.agent(sandboxEnv);
+        const agent = agentFor(prepared.launch, sandbox.agentEnv ?? {});
         // Every credential the harness hands the run is redacted from the records, even when the agent prints it.
         // The rest of the sandbox env (paths, model aliases, base URLs) stays readable.
         sink?.addSecrets(prepared.secrets);

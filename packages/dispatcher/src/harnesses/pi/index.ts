@@ -1,9 +1,8 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { pi as piProvider } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import { accessSecrets, type ModelAccess, resolveAccess } from "../../model-access.ts";
-import type { Harness, HarnessModule } from "../harness.ts";
+import type { Harness, HarnessModule, SessionStore } from "../harness.ts";
 import { copyPoolEntries, stageConfigHome, writeFiles } from "../staging.ts";
 import { assertPiReaches, piAccess } from "./access.ts";
 import { checkoutContextMounts } from "./context-files.ts";
@@ -14,7 +13,7 @@ export const thinkingSchema = z.enum(["off", "minimal", "low", "medium", "high",
 });
 
 export type PiSettings = {
-  /** Passed to the provider's --thinking; "off" by default since pi's own default is rejected by some models. */
+  /** Passed to pi's --thinking; "off" by default since pi's own default is rejected by some models. */
   thinking: z.infer<typeof thinkingSchema>;
 };
 
@@ -33,22 +32,19 @@ const CONFIG_ENV = "PI_CODING_AGENT_DIR";
 export type PiHarnessOptions = {
   access: ModelAccess;
   settings?: PiSettings;
-  /** Sandcastle provider factory, injectable so tests can observe its options. */
-  provider?: typeof piProvider;
   /** Root of the vendored extension packages. Resolved relative to the package by default. */
   extensionsPool?: string;
 };
 
+/** pi's launch: its thinking level on top of what every harness resolves. */
+export type PiLaunch = { harness: "pi"; model: string; env: Record<string, string>; sessions: SessionStore; thinking: PiSettings["thinking"] };
+
 /**
- * pi on Sandcastle. Its config home always exists (extensions must be staged) and holds the skills, the
- * extensions (pi auto-loads <agentDir>/extensions/), the gateway's config files and the session transcripts.
+ * pi. Its config home always exists (extensions must be staged) and holds the skills, the extensions (pi
+ * auto-loads <agentDir>/extensions/), the gateway's config files and the session transcripts. It only runs where
+ * the sandbox mounts that home (its `sandboxes`), so it always stages it.
  */
-export function createPiHarness({
-  access,
-  settings = { thinking: "off" },
-  provider = piProvider,
-  extensionsPool = defaultExtensionsPool(),
-}: PiHarnessOptions): Harness {
+export function createPiHarness({ access, settings = { thinking: "off" }, extensionsPool = defaultExtensionsPool() }: PiHarnessOptions): Harness {
   return {
     name: "pi",
     // The cloud template ships Claude Code only.
@@ -66,21 +62,13 @@ export function createPiHarness({
         mounts: [{ hostPath: home.root, sandboxPath: home.root }, ...contextMounts],
         env: { [CONFIG_ENV]: home.root },
         secrets: accessSecrets(resolved),
-        agent(sandboxEnv) {
-          // The gateway was chosen at startup: its env wins over anything the sandbox brings.
-          const agentEnv = { ...sandboxEnv, ...reach.env };
-          // pi writes sessions under <agentDir>/sessions; point the capture there when the home was exported.
-          const configDir = agentEnv[CONFIG_ENV];
-          const sessionStorage = {
-            ...(configDir ? { sandboxSessionsDir: join(configDir, "sessions") } : {}),
-            ...(transcriptDir ? { hostSessionsDir: transcriptDir } : {}),
-          };
-          return provider(reach.model, {
-            env: agentEnv,
-            captureSessions: true,
-            thinking: settings.thinking,
-            ...(Object.keys(sessionStorage).length > 0 ? { sessionStorage } : {}),
-          });
+        launch: {
+          harness: "pi",
+          model: reach.model,
+          env: reach.env,
+          thinking: settings.thinking,
+          // pi writes its sessions under <agentDir>/sessions.
+          sessions: { sandboxDir: join(home.root, "sessions"), ...(transcriptDir ? { hostDir: transcriptDir } : {}) },
         },
         dispose: () => home.dispose(),
       };
