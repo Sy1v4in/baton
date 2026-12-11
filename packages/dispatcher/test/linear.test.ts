@@ -125,34 +125,6 @@ describe("LinearBoard", () => {
     expect(cards.find((card) => card.key === "MEN-4")).toMatchObject({ parent: undefined, hasSubCards: true });
   });
 
-  it("reads one card by id for judging a sub-card's spec", async () => {
-    const { board, calls } = fakeLinear({
-      ReadCard: [
-        {
-          data: {
-            issue: {
-              id: "id-MEN-4",
-              identifier: "MEN-4",
-              title: "Title MEN-4",
-              description: null,
-              url: "https://linear.app/x/MEN-4",
-              state: { name: "In Progress" },
-              labels: { nodes: [{ name: "agent" }] },
-              inverseRelations: { nodes: [] },
-              parent: null,
-              children: { nodes: [{ id: "id-MEN-1" }] },
-            },
-          },
-        },
-      ],
-    });
-
-    const card = await board.readCard(cardId("id-MEN-4"));
-
-    expect(card).toMatchObject({ id: "id-MEN-4", key: "MEN-4", state: "In Progress", hasSubCards: true });
-    expect(calls[0]?.variables).toEqual({ id: "id-MEN-4" });
-  });
-
   it("returns a spec's sub-cards in every state, whatever their labels, following every page", async () => {
     const { board, calls } = fakeLinear({
       ReadSubCards: [

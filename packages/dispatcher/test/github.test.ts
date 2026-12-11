@@ -368,39 +368,6 @@ describe("GitHubBoard", () => {
     expect(cards.find((card) => card.key === "1")).toMatchObject({ parent: undefined, hasSubCards: true });
   });
 
-  it("reads one card by id for judging a sub-card's spec, staging it by its item's Status", async () => {
-    const { board, calls } = fakeGitHub({
-      ProjectFields: [projectFields],
-      ListItems: [
-        itemsPage([issueItem({ number: 1, status: "In progress" })]),
-      ],
-      ReadCard: [
-        {
-          data: {
-            node: {
-              id: "issue-3",
-              number: 3,
-              title: "Build the thing",
-              body: "Details",
-              url: "https://github.com/Sy1v4in/psst/issues/3",
-              labels: { nodes: [{ name: "ready-for-agent" }] },
-              assignees: { nodes: [] },
-              repository: { nameWithOwner: "Sy1v4in/psst" },
-              blockedBy: { nodes: [] },
-              parent: { id: "issue-1", number: 1 },
-              subIssues: { nodes: [] },
-            },
-          },
-        },
-      ],
-    });
-
-    const card = await board.readCard(cardId("issue-3"));
-
-    expect(card).toMatchObject({ id: "issue-3", key: "3", state: "", hasSubCards: false, parent: { id: "issue-1", key: "1", state: "In progress" } });
-    expect(calls.some((call) => call.query.includes("ReadCard"))).toBe(true);
-  });
-
   it("moves a card the listing did not watch, a spec in Backlog claimed through one of its sub-cards", async () => {
     const ok = { data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: "item-1" } } } };
     const { board, calls } = fakeGitHub({

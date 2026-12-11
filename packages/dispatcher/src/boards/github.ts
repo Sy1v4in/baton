@@ -69,21 +69,6 @@ const SUB_CARDS = `
     }
   }`;
 
-const READ_CARD = `
-  query ReadCard($id: ID!) {
-    node(id: $id) {
-      ... on Issue {
-        id number title body url
-        labels(first: 30) { nodes { name } }
-        assignees(first: 30) { nodes { login } }
-        repository { nameWithOwner }
-        blockedBy(first: 50) { nodes { id number } }
-        parent { id number }
-        subIssues(first: 50) { nodes { id number } }
-      }
-    }
-  }`;
-
 const VIEWER = `
   query Viewer {
     viewer { id login }
@@ -256,14 +241,6 @@ export class GitHubBoard implements Board {
     } while (cursor !== null);
     const stateByIssueId = await this.itemStates();
     return nodes.map((issue) => toCard(issue, stateByIssueId.get(issue.id) ?? "", stateByIssueId));
-  }
-
-  /** One card by id, so that a sub-card's spec can be judged: its issue, staged by its item's Status. */
-  async readCard(cardId: CardId): Promise<Card> {
-    const data = await this.request<{ node: IssueContent }>(READ_CARD, { id: cardId });
-    const issue = data.node;
-    const stateByIssueId = await this.itemStates();
-    return toCard(issue, stateByIssueId.get(issue.id) ?? "", stateByIssueId);
   }
 
   /** Every issue of the project with its Status, the book the reads state their cards and parents with; maps each to its item. */
