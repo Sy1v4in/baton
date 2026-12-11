@@ -524,14 +524,14 @@ export class Dispatcher {
     const reviewer = closingReviewerRule(rule);
     const name = integrationBranchOf(card);
     // The reviewer starts from the integration branch as it is now, and diffs it against the base as it is now.
-    await integration.refresh(name);
+    const fetched = await integration.refresh(name);
     await this.refreshBase();
     const job: RunningJob = {
       card,
       rule: reviewer,
       target: "local",
       branch: name,
-      base: `origin/${name}`,
+      base: fetched,
       controller: new AbortController(),
       finishing: false,
       done: Promise.resolve(),
@@ -556,7 +556,7 @@ export class Dispatcher {
     try {
       if (!(await this.reviewAndLand(job, integration))) return;
       // The integrator is the spec's next run: its own record, and stoppable again like any running agent.
-      job.rule = closingRule(specRule);
+      job.rule = closingIntegratorRule(specRule);
       job.finishing = false;
       job.run = await this.openRun(job);
       await this.record(job, "claim", `Closing the spec: integrating the branch onto ${this.base.ref}`);
@@ -597,7 +597,7 @@ export class Dispatcher {
         await this.moveRun(job, rule.failure);
         return false;
       }
-      const landed = await this.integrate(job, outcome, integrationBranchOf(card));
+      const landed = await this.integrate(job, integration, outcome, integrationBranchOf(card));
       closing = landed.closing;
       await this.commentOnRun(job, landed.comment, landed.label);
       if (landed.closing.outcome === "done") {
@@ -629,10 +629,10 @@ export class Dispatcher {
         let outcome: AgentOutcome;
         try {
           // The pre-run tip this attempt works from (the reviewer's landed commits included) and the lease expects at close.
-          await integration.refresh(name);
+          const fetched = await integration.refresh(name);
           await integration.reset(name);
           const promptArgs = { BASE_BRANCH: this.base.ref };
-          outcome = await this.runner.run({ card, rule, target, branch, base: `origin/${name}`, run, promptArgs }, job.controller.signal);
+          outcome = await this.runner.run({ card, rule, target, branch, base: fetched, run, promptArgs }, job.controller.signal);
         } catch (error) {
           job.finishing = true;
           const ended = endedWithoutReport(job.controller.signal, error, "Closing integrator");
@@ -813,10 +813,11 @@ export class Dispatcher {
       await this.record(job, "outcome", `Agent reported ${outcome.status}`);
       const report = { branch: outcome.branch, commits: outcome.commits, summary: outcome.summary };
       const success = outcome.status === "done";
-      if (success && card.parent !== undefined && this.integration !== undefined) {
+      const integration = this.integration;
+      if (success && card.parent !== undefined && integration !== undefined) {
         // A sub-card is integrated, not published: its spec gets the only pull request. A conflicting landing starts an
         // integrator on the same card, in the same slot and without moving it, until the branch lands or it is blocked.
-        const landed = await this.integrate(job, outcome, integrationBranchOf(card.parent));
+        const landed = await this.integrate(job, integration, outcome, integrationBranchOf(card.parent));
         closing = landed.closing;
         await this.commentOnRun(job, landed.comment, landed.label);
         if (landed.move !== false) await this.moveRun(job, landed.next);
@@ -859,13 +860,18 @@ export class Dispatcher {
    * past three integrator runs, or on an integrator `blocked` or crash, the sub-card goes to Blocked (ADR 0009:
    * integrating a sub-card continues its job). Returns how the sub-card's last run ends and where the card goes.
    */
-  private async integrate(job: RunningJob, firstOutcome: AgentOutcome, integrationBranch: string): Promise<RunEnding> {
+  private async integrate(
+    job: RunningJob,
+    integration: IntegrationBranches,
+    firstOutcome: AgentOutcome,
+    integrationBranch: string,
+  ): Promise<RunEnding> {
     let outcome = firstOutcome;
     for (let integrators = 0; ; integrators++) {
       const report = reportOf(outcome);
       let landing: Landing;
       try {
-        landing = await this.integration!.land(integrationBranch, outcome.branch);
+        landing = await integration.land(integrationBranch, outcome.branch);
       } catch (error) {
         return this.integrationFailed(job, report, describe(error));
       }
@@ -1045,7 +1051,7 @@ function closingReviewerRule(rule: Rule): Rule {
 }
 
 /** The closing integrator shares the spec's rule, under its own role and prompt, running on the local sandbox. */
-function closingRule(rule: Rule): Rule {
+function closingIntegratorRule(rule: Rule): Rule {
   return { ...rule, role: "integrator", promptFile: promptPath("integrator") };
 }
 
