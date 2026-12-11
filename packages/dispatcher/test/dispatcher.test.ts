@@ -1532,23 +1532,112 @@ describe("Sub-card on its spec's integration branch", () => {
     ]);
   });
 
-  it("moves a sub-card whose rebase conflicts to Blocked, naming the files, and leaves the spec in progress", async () => {
+  it("starts an integrator on a conflicting sub-card, in the same slot and without moving it, then lands again after its done", async () => {
     const { publisher, integration } = publishing();
     const { board, runner, reader, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
     await dispatcher.tick();
-    integration.landings = [{ status: "conflict", files: ["src/orders.ts", "src/menu.ts"] }];
+    integration.landings = [{ status: "conflict", files: ["src/orders.ts"] }, { status: "landed", commits: ["aaaaaaaaa111"] }];
+
+    runner.runFor("1").finish(outcome("done", "Added the endpoint."));
+    // The conflict does not move the card: it stays in progress while its integrator runs, in the same slot.
+    await vi.waitFor(() => expect(runner.runs).toHaveLength(2));
+    expect(board.card(cardId("1")).state).toBe("In Progress");
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(runner.runs[1]!.job.rule.role).toBe("integrator");
+    expect(runner.runs[1]!.job.branch).toBe("agent/men-1");
+    expect(runner.runs[1]!.job.base).toBe("origin/agent/men-9");
+    expect(runner.runs[1]!.job.promptArgs).toEqual({ INTEGRATION_BRANCH: "agent/men-9" });
+    expect(integration.calls).toEqual(["ensure agent/men-9", "refresh agent/men-9", "land agent/men-1 on agent/men-9"]);
+
+    runner.runs[1]!.finish({ status: "done", summary: "Resolved the conflict.", branch: "agent/men-1", commits: [] });
+    await dispatcher.idle();
+
+    expect(board.card(cardId("1")).state).toBe("Done");
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    // The host lands again after the integrator: two landings of the sub-card's branch in all.
+    expect(integration.calls.filter((call) => call === "land agent/men-1 on agent/men-9")).toHaveLength(2);
+    expect((await reader.readRun("acme/menu/MEN-1/2"))?.run).toMatchObject({ outcome: "done", role: "integrator" });
+  });
+
+  it("keeps the conflicting sub-card's slot while its integrator runs, so another card still waits", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specWith("Backlog", subCard("1"), subCard("2")), config({ maxConcurrent: 1 }), { publisher, integration });
+    await dispatcher.tick();
+    expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1"]);
+    integration.landings = [{ status: "conflict", files: ["src/orders.ts"] }, { status: "landed", commits: ["aaaaaaaaa111"] }];
 
     runner.runFor("1").finish(outcome("done"));
+    await vi.waitFor(() => expect(runner.runs).toHaveLength(2));
+    // The card in conflict still holds the only slot: no new slot was taken by its integrator.
+    expect(board.card(cardId("2")).state).toBe("Ready");
+    runner.runs[1]!.finish({ status: "done", summary: "Resolved.", branch: "agent/men-1", commits: [] });
+    await dispatcher.idle();
+    expect(board.card(cardId("1")).state).toBe("Done");
+  });
+
+  it("moves a sub-card to Blocked when the integration keeps conflicting after three integrator runs", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+    integration.landings = Array.from({ length: 4 }, () => ({ status: "conflict" as const, files: ["src/orders.ts"] }));
+
+    runner.runFor("1").finish(outcome("done"));
+    for (let i = 1; i <= 3; i++) {
+      await vi.waitFor(() => expect(runner.runs).toHaveLength(i + 1));
+      runner.runs[i]!.finish({ status: "done", summary: "Resolved.", branch: "agent/men-1", commits: [] });
+    }
     await dispatcher.idle();
 
     expect(board.card(cardId("1")).state).toBe("Blocked");
     expect(board.card(cardId("9")).state).toBe("In Progress");
-    expect(board.comments.at(-1)?.markdown).toBe(
-      "Integration failed: rebasing `agent/men-1` onto `agent/men-9` conflicts in `src/orders.ts`, `src/menu.ts`. The work is on `agent/men-1`.",
-    );
-    expect((await reader.readRun("acme/menu/MEN-1/1"))?.run).toMatchObject({ outcome: "failed" });
+    expect(runner.runs.map((run) => run.job.rule.role)).toEqual(["builder", "integrator", "integrator", "integrator"]);
+    expect(board.comments.at(-1)?.markdown).toContain("still conflicts");
+  });
+
+  it("moves a sub-card to Blocked when its integrator reports blocked", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
     await dispatcher.tick();
-    expect(runner.runs).toHaveLength(1);
+    integration.landings = [{ status: "conflict", files: ["src/orders.ts"] }];
+
+    runner.runFor("1").finish(outcome("done"));
+    await vi.waitFor(() => expect(runner.runs).toHaveLength(2));
+    runner.runs[1]!.finish({ status: "blocked", summary: "Which side of the conflict is canonical?", branch: "agent/men-1", commits: [] });
+    await dispatcher.idle();
+
+    expect(board.card(cardId("1")).state).toBe("Blocked");
+    expect(board.comments.at(-1)?.markdown).toBe("Integration blocked: Which side of the conflict is canonical?");
+  });
+
+  it("moves a sub-card to Blocked when its integrator crashes", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+    integration.landings = [{ status: "conflict", files: ["src/orders.ts"] }];
+
+    runner.runFor("1").finish(outcome("done"));
+    await vi.waitFor(() => expect(runner.runs).toHaveLength(2));
+    runner.runs[1]!.crash(new Error("out of memory"));
+    await dispatcher.idle();
+
+    expect(board.card(cardId("1")).state).toBe("Blocked");
+    expect(board.comments.at(-1)?.markdown).toBe("Integrator failed: out of memory");
+  });
+
+  it("records each integrator as its own run of the sub-card, with the integrator role", async () => {
+    const { publisher, integration } = publishing();
+    const { reader, runner, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+    integration.landings = [{ status: "conflict", files: ["src/orders.ts"] }, { status: "landed", commits: ["aaaaaaaaa111"] }];
+
+    runner.runFor("1").finish(outcome("done", "Added the endpoint."));
+    await vi.waitFor(() => expect(runner.runs).toHaveLength(2));
+    runner.runs[1]!.finish({ status: "done", summary: "Resolved.", branch: "agent/men-1", commits: [] });
+    await dispatcher.idle();
+
+    const runs = (await reader.listRuns()).sort((a, b) => a.n - b.n);
+    expect(runs.map((run) => run.n)).toEqual([1, 2]);
+    expect(runs.map((run) => run.role)).toEqual(["builder", "integrator"]);
   });
 
   it("moves a sub-card whose landing fails to Blocked with the reason, and leaves the spec in progress", async () => {

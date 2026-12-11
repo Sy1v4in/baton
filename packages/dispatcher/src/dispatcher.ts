@@ -41,6 +41,8 @@ export type AgentJob = {
   base: string;
   /** The run's records; absent when they could not be opened, which never stops the agent. */
   run?: RunSink;
+  /** Extra prompt values for a role's own prompt, merged over the card's (e.g. the integrator's integration branch). */
+  promptArgs?: Record<string, string>;
 };
 
 export type AgentOutcome = {
@@ -111,8 +113,18 @@ export type DispatcherOptions = {
 /** How many closing integrator attempts run before a spec is blocked, when the integration branch keeps moving. */
 const CLOSING_ATTEMPTS = 3;
 
+/** How many integrator runs resolve one sub-card's integration before it is blocked (ADR 0009). */
+const MAX_INTEGRATOR_RUNS = 3;
+
 /** How a run ends on its card, decided before the board is touched: its closing, its last comment and where it goes. */
-type RunEnding = { closing: RunClosing; comment: string; label: string; next: string };
+type RunEnding = {
+  closing: RunClosing;
+  comment: string;
+  label: string;
+  next: string;
+  /** False when the card was already moved by a human (a stopped run): never override where the card went. */
+  move?: boolean;
+};
 
 /** A started run: its card as claimed, whose key and title name the run in the dispatcher status. */
 type RunningJob = Omit<AgentJob, "run"> & {
@@ -620,7 +632,7 @@ export class Dispatcher {
     job.done = this.execute(job);
   }
 
-  private async openRun({ card, rule, target, branch }: RunningJob): Promise<RunHandle | undefined> {
+  private async openRun({ card, rule, target, branch }: Pick<RunningJob, "card" | "rule" | "target" | "branch">): Promise<RunHandle | undefined> {
     try {
       return await this.records.openRun({
         repository: card.repository,
@@ -664,11 +676,12 @@ export class Dispatcher {
       const report = { branch: outcome.branch, commits: outcome.commits, summary: outcome.summary };
       const success = outcome.status === "done";
       if (success && card.parent !== undefined && this.integration !== undefined) {
-        // A sub-card is integrated, not published: its spec gets the only pull request.
-        const landed = await this.land(job, outcome, integrationBranchOf(card.parent), this.integration);
+        // A sub-card is integrated, not published: its spec gets the only pull request. A conflicting landing starts an
+        // integrator on the same card, in the same slot and without moving it, until the branch lands or it is blocked.
+        const landed = await this.integrate(job, outcome, integrationBranchOf(card.parent));
         closing = landed.closing;
         await this.commentOnRun(job, landed.comment, landed.label);
-        await this.moveRun(job, landed.next);
+        if (landed.move !== false) await this.moveRun(job, landed.next);
         this.log.info(`${card.key}: ${rule.role} ${outcome.status} -> "${landed.next}"`);
         return;
       }
@@ -703,35 +716,98 @@ export class Dispatcher {
   }
 
   /**
-   * Lands a done sub-card's branch on its spec's integration branch, and decides how its run closes and where it
-   * goes before the board is touched: integrated, it is done; a conflict or a failed landing blocks it, its work kept
-   * on its branch and never re-run.
+   * Integrates a done sub-card: lands its branch, and on a conflict hands the branch to integrator runs — in the same
+   * slot, the card unmoved — until it lands or the bound is reached. After an integrator's `done` the host lands again;
+   * past three integrator runs, or on an integrator `blocked` or crash, the sub-card goes to Blocked (ADR 0009:
+   * integrating a sub-card continues its job). Returns how the sub-card's last run ends and where the card goes.
    */
-  private async land(
+  private async integrate(job: RunningJob, firstOutcome: AgentOutcome, integrationBranch: string): Promise<RunEnding> {
+    let outcome = firstOutcome;
+    for (let integrators = 0; ; integrators++) {
+      const report = reportOf(outcome);
+      let landing: Landing;
+      try {
+        landing = await this.integration!.land(integrationBranch, outcome.branch);
+      } catch (error) {
+        return this.integrationFailed(job, report, describe(error));
+      }
+      if (landing.status === "landed") {
+        await this.record(job, "publish", `Landed ${landing.commits.length} commit(s) on ${integrationBranch}`);
+        const landed = { ...outcome, commits: landing.commits };
+        return {
+          closing: { outcome: "done", ...report, commits: landing.commits },
+          comment: formatOutcome(landed, { integratedInto: integrationBranch }),
+          label: "the agent's report",
+          next: this.config.doneState,
+        };
+      }
+      if (integrators >= MAX_INTEGRATOR_RUNS) {
+        const files = landing.files.map((file) => `\`${file}\``).join(", ");
+        return this.integrationFailed(
+          job,
+          report,
+          `rebasing \`${outcome.branch}\` onto \`${integrationBranch}\` still conflicts in ${files} after ${MAX_INTEGRATOR_RUNS} integrator run(s)`,
+        );
+      }
+      // The current run finished its work; an integrator continues it, in the same slot, the card unmoved.
+      await this.closeRun(job, { outcome: "done", ...report });
+      const next = await this.runIntegrator(job, integrationBranch);
+      if ("ending" in next) return next.ending;
+      outcome = next.outcome;
+    }
+  }
+
+  /**
+   * Runs an integrator on the sub-card, in the same slot and without moving the card. It opens its own run (the card's
+   * run number keeps counting) and works the sub-card's branch against the integration branch. Returns the integrator's
+   * outcome to land again, or the sub-card's terminal ending: `blocked` or a crash moves it to Blocked, a stop leaves it
+   * where the human moved it.
+   */
+  private async runIntegrator(
     job: RunningJob,
-    outcome: AgentOutcome,
     integrationBranch: string,
-    integration: IntegrationBranches,
-  ): Promise<RunEnding> {
-    const report = { branch: outcome.branch, commits: outcome.commits, summary: outcome.summary };
-    let landing: Landing;
+  ): Promise<{ outcome: AgentOutcome } | { ending: RunEnding }> {
+    const { card, rule, target, branch } = job;
+    const integrator = subCardIntegratorRule(rule);
+    job.run = await this.openRun({ card, rule: integrator, target, branch });
+    // From here the run (and its comments) are the integrator's, still in the same slot and on the same card.
+    job.rule = integrator;
+    job.finishing = false; // a human moving the card out of its claim state can still stop the integrator
+    const driver = `${integrator.model}@${integrator.harness}`;
+    await this.record(job, "claim", `Integrating \`${branch}\` onto \`${integrationBranch}\``);
     try {
-      landing = await integration.land(integrationBranch, outcome.branch);
+      await this.commentOnRun(job, formatRunStarted(job.run?.id, driver, target), '"Run started"');
     } catch (error) {
-      return this.integrationFailed(job, report, describe(error));
+      // Like the ownership markers, the announcement must not lose the run.
+      this.log.warn(`${card.key}: could not announce the run: ${describe(error)}`);
     }
-    if (landing.status === "conflict") {
-      const files = landing.files.map((file) => `\`${file}\``).join(", ");
-      return this.integrationFailed(job, report, `rebasing \`${outcome.branch}\` onto \`${integrationBranch}\` conflicts in ${files}`);
+    this.log.info(`${card.key}: integrating \`${branch}\` onto \`${integrationBranch}\` (${integrator.role} agent)`);
+    try {
+      const outcome = await this.runner.run(
+        { card, rule: integrator, target, branch, base: `origin/${integrationBranch}`, run: job.run, promptArgs: { INTEGRATION_BRANCH: integrationBranch } },
+        job.controller.signal,
+      );
+      job.finishing = true;
+      await this.record(job, "outcome", `Integrator reported ${outcome.status}`);
+      if (outcome.status === "blocked") {
+        const blocked = { ...reportOf(outcome), summary: `Integration blocked: ${outcome.summary}` };
+        return { ending: { closing: { outcome: "blocked", ...blocked }, comment: blocked.summary, label: '"Integration blocked"', next: rule.failure } };
+      }
+      return { outcome };
+    } catch (error) {
+      job.finishing = true;
+      const { signal } = job.controller;
+      const ended = subCardEnded(signal, error);
+      return {
+        ending: {
+          closing: ended,
+          comment: ended.outcome === "stopped" ? `${ended.summary}.` : ended.summary,
+          label: ended.outcome === "stopped" ? '"Agent stopped"' : '"Agent failed"',
+          next: rule.failure,
+          move: ended.outcome !== "stopped",
+        },
+      };
     }
-    await this.record(job, "publish", `Landed ${landing.commits.length} commit(s) on ${integrationBranch}`);
-    const landed = { ...outcome, commits: landing.commits };
-    return {
-      closing: { outcome: "done", ...report, commits: landing.commits },
-      comment: formatOutcome(landed, { integratedInto: integrationBranch }),
-      label: "the agent's report",
-      next: this.config.doneState,
-    };
   }
 
   private async integrationFailed(
@@ -833,6 +909,28 @@ function closingRule(rule: Rule): Rule {
 /** The closing integrator's prompt, in this package, as the builder's is. */
 function integratorPromptPath(): string {
   return fileURLToPath(new URL("../prompts/integrator.md", import.meta.url));
+}
+
+/** The sub-card integrator keeps a sub-card's rule, under its own role and a prompt that resolves against the integration branch. */
+function subCardIntegratorRule(rule: Rule): Rule {
+  return { ...rule, role: "integrator", promptFile: subCardIntegratorPromptPath() };
+}
+
+/** The sub-card integrator's prompt, distinct from the spec's closing integrator's. */
+function subCardIntegratorPromptPath(): string {
+  return fileURLToPath(new URL("../prompts/integrator-sub-card.md", import.meta.url));
+}
+
+/** An agent report's branch, commits and summary: the closing of a run that reports instead of crashing. */
+function reportOf(outcome: AgentOutcome): Omit<RunClosing, "outcome"> {
+  return { branch: outcome.branch, commits: outcome.commits, summary: outcome.summary };
+}
+
+/** How a sub-card run that produced no agent report ends: stopped by an abort, or failed by a crash. */
+function subCardEnded(signal: AbortSignal, error: unknown): { outcome: "stopped" | "failed"; summary: string } {
+  return signal.aborted
+    ? ({ outcome: "stopped", summary: `Agent stopped: ${describe(signal.reason)}` } as const)
+    : ({ outcome: "failed", summary: `Integrator failed: ${describe(error)}` } as const);
 }
 
 function verdictOn(card: Card, verdict: CardVerdict["verdict"], details: Pick<CardVerdict, "reason" | "runId">): CardVerdict {
