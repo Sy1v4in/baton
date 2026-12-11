@@ -141,8 +141,6 @@ type RunningJob = Omit<AgentJob, "run"> & {
   controller: AbortController;
   /** Set once the run is over, so the dispatcher's own state changes are not mistaken for a human move. */
   finishing: boolean;
-  /** Set once a sub-card's spec was seen delegated in its claim state: only then can it stop being delegated. */
-  specSeenDelegated?: boolean;
   /**
    * The integration branch a sub-card under autopilot lands on, fixed at its claim and kept until its run ends: absent
    * for any other card, which is published like a standalone card.
@@ -310,7 +308,8 @@ export class Dispatcher {
         }
         // A sub-card under autopilot reaches here only on a publishing repository: it forks from its spec's
         // integration branch, created when missing and fetched now. Without autopilot it forks from the base like a
-        // standalone card. Either way its spec is claimed first, so a failure leaves it waiting.
+        // standalone card. Either way its spec, when delegated, is claimed first, so a failure leaves it waiting; a
+        // spec that is not delegated is invisible to the dispatcher and left where it is (ADR 0009).
         let base = this.base.ref;
         if (landsOn !== undefined && this.integration !== undefined) {
           try {
@@ -322,7 +321,7 @@ export class Dispatcher {
             throw error;
           }
         }
-        if (card.parent !== undefined && card.parent.state !== rule.claim && !claimedSpecs.has(card.parent.id)) {
+        if (card.parent?.delegated && card.parent.state !== rule.claim && !claimedSpecs.has(card.parent.id)) {
           try {
             await this.claimSpec(card.parent, rule);
             claimedSpecs.add(card.parent.id);
@@ -408,20 +407,20 @@ export class Dispatcher {
   }
 
   /**
-   * The cards the board must say where they went once they no longer qualify: the running cards, and the specs of
-   * those that are sub-cards, since a spec is one switch for all its work.
+   * The cards the board must say where they went once they no longer qualify: the running cards, and the delegated
+   * specs of those that are sub-cards, since such a spec is one switch for all its work.
    */
   private runningCardsAndTheirSpecs(): CardId[] {
     const ids = new Set<CardId>(this.running.keys());
-    for (const job of this.running.values()) if (job.card.parent !== undefined) ids.add(job.card.parent.id);
+    for (const job of this.running.values()) if (job.card.parent?.delegated) ids.add(job.card.parent.id);
     return [...ids];
   }
 
   /**
    * Stops every agent whose card no longer qualifies in its claim state, saying why: where the card went (and why the
-   * board ignores it there), or that it is no longer delegated. A sub-card's agent also stops when its spec leaves that
-   * claim state, or stops being delegated there: the sub-card is left in place, and the next tick turns it into a stale
-   * claim.
+   * board ignores it there), or that it is no longer delegated. A sub-card's agent also stops when its delegated spec
+   * leaves that claim state, or stops being delegated there: the sub-card is left in place, and the next tick turns it
+   * into a stale claim.
    */
   private cancelMovedCards({ cards, ignored, departed }: CardListing): void {
     const qualifying = new Map<string, Card | IgnoredCard>([...cards, ...ignored].map((card) => [card.id, card]));
@@ -434,15 +433,11 @@ export class Dispatcher {
         job.controller.abort(new Error(this.whyStopped(asListed(cardId), job.rule, subject)));
         continue;
       }
+      // The spec as read at the sub-card's claim: only a delegated one, which that claim moved to its claim state, is
+      // the dispatcher's to stop. A spec that is not delegated is invisible, wherever it goes.
       const spec = job.card.parent;
-      if (spec === undefined) continue;
-      if (qualifying.get(spec.id)?.state === job.rule.claim) {
-        job.specSeenDelegated = true;
-        continue;
-      }
-      // A sub-card's claim moves its spec to the claim state, delegated or not: a spec never seen delegated there
-      // cannot stop being delegated, and only leaving the claim state stops its sub-cards.
-      if (asListed(spec.id)?.state === job.rule.claim && !job.specSeenDelegated) continue;
+      if (!spec?.delegated) continue;
+      if (qualifying.get(spec.id)?.state === job.rule.claim) continue;
       job.controller.abort(new Error(this.whyStopped(asListed(spec.id), job.rule, specLabel(spec))));
     }
   }

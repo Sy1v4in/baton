@@ -1850,6 +1850,80 @@ describe("Sub-card without autopilot", () => {
   });
 });
 
+/** Spec MEN-9 in `state`, not delegated yet carrying `autopilot`: the team's own work, invisible to the dispatcher. */
+function specNotDelegated(state: string, ...subCards: StoredCard[]): StoredCard[] {
+  return [card("9", { state, hasSubCards: true, labels: ["autopilot"] }), ...subCards];
+}
+
+describe("A spec that is not delegated", () => {
+  it("leaves the spec where it is when a delegated sub-card is claimed, and builds that sub-card without autopilot", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specNotDelegated("Backlog", subCard("1")), config(), { publisher, integration });
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("9")).state).toBe("Backlog");
+    expect(board.comments.filter((comment) => comment.cardId === "9")).toEqual([]);
+    expect(runner.runFor("1").job).toMatchObject({ branch: "agent/men-1", base: "origin/main" });
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(integration.calls).toEqual([]);
+    expect(publisher.calls.map((call) => call.card.id)).toEqual(["1"]);
+    expect(board.card(cardId("1")).state).toBe("In Review");
+    expect(board.card(cardId("9")).state).toBe("Backlog");
+  });
+
+  it("never promotes the sub-cards of the spec in its claim state, even with autopilot", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specNotDelegated("In Progress", backlogSubCard("1")), config(), { publisher, integration });
+
+    await dispatcher.tick();
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("Backlog");
+    expect(runner.runs).toEqual([]);
+  });
+
+  it.each([
+    { undelivered: true, instead: "closing" },
+    { undelivered: false, instead: "a move to Done" },
+  ])("never finishes the spec once its sub-cards are all Done (no $instead)", async ({ undelivered }) => {
+    const { publisher, integration } = publishing();
+    integration.undeliveredWork = undelivered;
+    const { board, runner, dispatcher } = setup(specNotDelegated("In Progress", backlogSubCard("1", { state: "Done" })), config(), {
+      publisher,
+      integration,
+    });
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(board.comments).toEqual([]);
+    expect(runner.runs).toEqual([]);
+    expect(integration.calls).toEqual([]);
+    expect(publisher.calls).toEqual([]);
+  });
+
+  it("never claims the spec from Ready, even with autopilot", async () => {
+    const { publisher, integration } = publishing();
+    const { board, reader, dispatcher } = setup(specNotDelegated("Ready", subCard("1", { state: "Backlog" })), config(), { publisher, integration });
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("9")).state).toBe("Ready");
+    expect(board.card(cardId("1")).state).toBe("Backlog");
+    expect(board.comments).toEqual([]);
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toContainEqual({
+      repository: "acme/menu",
+      cardKey: "MEN-9",
+      title: "Card 9",
+      verdict: "ignored",
+      reason: "not delegated",
+    });
+  });
+});
+
 /** A finished spec, waiting in its claim state with every sub-card done, and the closing setup it needs. */
 function finishedSpec(...subCards: StoredCard[]): StoredCard[] {
   return specWith("In Progress", ...subCards);
@@ -2480,8 +2554,6 @@ describe("Stopping a spec", () => {
     const { publisher, integration } = publishing();
     const { board, runner, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
     await dispatcher.tick();
-    // The spec is seen delegated in its claim state: from then on, no longer being delegated stops the spec.
-    await dispatcher.tick();
 
     board.add({ ...board.card(cardId("9")), labels: [] });
     await dispatcher.tick();
@@ -2569,23 +2641,23 @@ describe("Stopping a spec", () => {
     });
   });
 
-  it("keeps a sub-card's agent running when its spec was never delegated, until the spec leaves its claim state", async () => {
+  it("never stops a sub-card's agent when its spec that is not delegated leaves the claim state", async () => {
     const { publisher, integration } = publishing();
-    const { board, runner, dispatcher } = setup(
-      [card("9", { state: "Backlog", hasSubCards: true, labels: [] }), subCard("1")],
-      config(),
-      { publisher, integration },
-    );
+    const { board, runner, dispatcher } = setup(specNotDelegated("In Progress", backlogSubCard("1", { state: "Ready" })), config(), {
+      publisher,
+      integration,
+    });
     await dispatcher.tick();
-    expect(board.card(cardId("9")).state).toBe("In Progress");
-
     await dispatcher.tick();
-    expect(runner.runFor("1").signal.aborted).toBe(false);
 
     await board.moveCard(cardId("9"), "Backlog");
     await dispatcher.tick();
+
+    expect(runner.runFor("1").signal.aborted).toBe(false);
+    runner.runFor("1").finish(outcome("done"));
     await dispatcher.idle();
-    expect(board.comments.at(-1)).toMatchObject({ cardId: "1", markdown: 'Agent stopped: spec `MEN-9` was moved to "Backlog".' });
+    expect(board.card(cardId("1")).state).toBe("In Review");
+    expect(board.card(cardId("9")).state).toBe("Backlog");
   });
 
   it("keeps a sub-card's agent running while its spec stays in its claim state", async () => {
