@@ -2,7 +2,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SandboxProvider } from "@ai-hero/sandcastle";
-import type { SandboxExtras } from "../harnesses/harness.ts";
+import type { HarnessName, SandboxExtras } from "../harnesses/harness.ts";
 import type { SandboxTarget } from "../rules.ts";
 
 /** What one run needs from a sandbox target: the provider, extra agent env, and cleanup once the run is over. */
@@ -13,15 +13,21 @@ export type PreparedSandbox = {
 };
 
 /**
- * A sandbox target: whether it mounts the host paths a harness stages and exports the env pointing at them (the
- * harness stages nothing otherwise), and how to open one for a run.
+ * A sandbox target: the harnesses whose agent CLI it can start, whether it mounts the host paths a harness stages and
+ * exports the env pointing at them (the harness stages nothing otherwise), and how to open one for a run.
  */
-export type SandboxFactory = { hostStaging: boolean; create(extras: SandboxExtras): Promise<PreparedSandbox> };
+export type SandboxFactory = {
+  harnesses: readonly HarnessName[];
+  hostStaging: boolean;
+  create(extras: SandboxExtras): Promise<PreparedSandbox>;
+};
 
 export type SandboxFactories = Record<SandboxTarget, SandboxFactory>;
 
 export const defaultSandboxes: SandboxFactories = {
   local: {
+    // The native sandboxes start the CLIs installed on the host.
+    harnesses: ["claude", "pi"],
     hostStaging: true,
     create: async (extras: SandboxExtras) => {
       // Claude Code writes to /tmp/claude-<uid> unless told otherwise, and native sandboxes keep /tmp
@@ -40,7 +46,8 @@ export const defaultSandboxes: SandboxFactories = {
     },
   },
   cloud: {
-    // The cloud sandbox cannot mount host paths: harnesses stage nothing for it.
+    // The template ships Claude Code only, and the cloud sandbox cannot mount host paths: harnesses stage nothing for it.
+    harnesses: ["claude"],
     hostStaging: false,
     create: async () => {
       const { e2b } = await import("@ai-hero/sandcastle/sandboxes/e2b");

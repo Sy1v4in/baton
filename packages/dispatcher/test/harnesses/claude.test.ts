@@ -88,8 +88,8 @@ describe("claude harness", () => {
     await expect(createClaudeHarness({ access }).prepare(job(["nope"], pool))).rejects.toThrow('skills/pool has no skill "nope"');
   });
 
-  it("runs on both sandbox targets", () => {
-    expect(createClaudeHarness({ access }).sandboxes).toEqual(["local", "cloud"]);
+  it("runs in a sandbox that mounts nothing of the host", () => {
+    expect(createClaudeHarness({ access }).needsHostStaging).toBe(false);
   });
 });
 
@@ -166,7 +166,7 @@ describe("claude harness raw lines", () => {
     expect(parse(assistantLine(toolUse(name, input)))).toEqual([{ tool: name, text }]);
   });
 
-  it("leaves out the tools Sandcastle already types, so they are not recorded twice", () => {
+  it("turns every built-in tool of a message into a tool event, in order", () => {
     const line = assistantLine(
       { type: "text", text: "Let me look at the runner." },
       toolUse("Bash", { command: "npm test", description: "Run the tests" }),
@@ -176,7 +176,13 @@ describe("claude harness raw lines", () => {
       toolUse("Agent", { description: "Explore the repo", prompt: "...", subagent_type: "Explore" }),
     );
 
-    expect(parse(line)).toEqual([{ tool: "Read", text: "/repo/src/runner.ts" }]);
+    expect(parse(line)).toEqual([
+      { tool: "Bash", text: "npm test" },
+      { tool: "Read", text: "/repo/src/runner.ts" },
+      { tool: "WebSearch", text: "sandcastle stream-json" },
+      { tool: "WebFetch", text: "https://example.com" },
+      { tool: "Agent", text: "Explore the repo" },
+    ]);
   });
 
   it.each([

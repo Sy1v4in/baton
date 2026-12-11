@@ -42,13 +42,12 @@ export type PiLaunch = { harness: "pi"; model: string; env: Record<string, strin
 /**
  * pi. Its config home always exists (extensions must be staged) and holds the skills, the extensions (pi
  * auto-loads <agentDir>/extensions/), the gateway's config files and the session transcripts. It only runs where
- * the sandbox mounts that home (its `sandboxes`), so it always stages it.
+ * the sandbox mounts that home, so it always stages it.
  */
 export function createPiHarness({ access, settings = { thinking: "off" }, extensionsPool = defaultExtensionsPool() }: PiHarnessOptions): Harness {
   return {
     name: "pi",
-    // The cloud template ships Claude Code only.
-    sandboxes: ["local"],
+    needsHostStaging: true,
     async prepare({ rule, skills, checkout, transcriptDir }) {
       const resolved = await resolveAccess(access);
       const contextMounts = await checkoutContextMounts(checkout);

@@ -28,7 +28,7 @@ export type ClaudeLaunch = { harness: "claude"; model: string; env: Record<strin
 export function createClaudeHarness({ access, settings = { modelAliases: {} } }: ClaudeHarnessOptions): Harness {
   return {
     name: "claude",
-    sandboxes: ["local", "cloud"],
+    needsHostStaging: false,
     async prepare({ rule, skills, transcriptDir, hostStaging }) {
       const resolved = await resolveAccess(access);
       // Without skills, or in a sandbox that mounts nothing of the host, Claude keeps its default home inside the sandbox.

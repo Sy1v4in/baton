@@ -2,11 +2,12 @@ import { z } from "zod";
 import type { ToolCall } from "../harness.ts";
 import { parseJson } from "../staging.ts";
 
-/**
- * Claude Code's built-in file tools and the input field the timeline shows for each. The tools Sandcastle
- * types itself (`Bash`, `WebSearch`, `WebFetch`, `Agent`) are left out, so they are not recorded twice.
- */
-const FILE_TOOLS = new Map([
+/** Claude Code's built-in tools and the input field the timeline shows for each. */
+const TOOLS = new Map([
+  ["Bash", "command"],
+  ["WebSearch", "query"],
+  ["WebFetch", "url"],
+  ["Agent", "description"],
   ["Read", "file_path"],
   ["Edit", "file_path"],
   ["Write", "file_path"],
@@ -17,7 +18,7 @@ const FILE_TOOLS = new Map([
 const assistantMessageSchema = z.object({ type: z.literal("assistant"), message: z.object({ content: z.array(z.unknown()) }) });
 const toolUseSchema = z.object({ type: z.literal("tool_use"), name: z.string(), input: z.record(z.string(), z.unknown()) });
 
-/** The file tool calls in one line of Claude Code's `stream-json` output: the `tool_use` blocks of an assistant message. */
+/** The tool calls in one line of Claude Code's `stream-json` output: the `tool_use` blocks of an assistant message. */
 export function parseClaudeLine(line: string): ToolCall[] {
   const message = assistantMessageSchema.safeParse(parseJson(line));
   if (!message.success) return [];
@@ -25,7 +26,7 @@ export function parseClaudeLine(line: string): ToolCall[] {
     const toolUse = toolUseSchema.safeParse(block);
     if (!toolUse.success) return [];
     const { name, input } = toolUse.data;
-    const field = FILE_TOOLS.get(name);
+    const field = TOOLS.get(name);
     const text = field === undefined ? undefined : input[field];
     return typeof text === "string" ? [{ tool: name, text }] : [];
   });

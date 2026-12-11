@@ -1,5 +1,5 @@
 import type { ModelAccess } from "../model-access.ts";
-import type { Rule, SandboxTarget } from "../rules.ts";
+import type { Rule } from "../rules.ts";
 import type { ClaudeLaunch } from "./claude/index.ts";
 import type { PiLaunch } from "./pi/index.ts";
 
@@ -63,13 +63,15 @@ export type ToolCall = { tool: string; text: string };
  */
 export type Harness = {
   name: HarnessName;
-  /** Sandbox targets the harness can run on. */
-  sandboxes: readonly SandboxTarget[];
+  /**
+   * Whether the harness only runs in a sandbox that mounts what it stages (`hostStaging`): pi's extensions live in its
+   * staged config home. Asked before the claim, with the sandbox target's own facts.
+   */
+  needsHostStaging: boolean;
   prepare(job: HarnessJob): Promise<PreparedRun>;
   /**
-   * The tool calls in one raw line of the agent's output that the runner does not type itself (Sandcastle only
-   * types `Bash`, `WebSearch`, `WebFetch` and `Agent`): file reads, edits, writes and searches. Never throws: a line
-   * it does not understand holds no tool call.
+   * Every call to one of the agent's built-in tools in one raw line of its output, as the timeline shows it: only the
+   * harness knows its output format. Never throws: a line it does not understand holds no tool call.
    */
   parseRawLine(line: string): ToolCall[];
 };

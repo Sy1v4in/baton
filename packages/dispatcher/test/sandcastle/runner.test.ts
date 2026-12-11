@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Card, CardId } from "../../src/board.ts";
 import type { AgentJob } from "../../src/dispatcher.ts";
 import type { Harness, HarnessJob, SandboxExtras, ToolCall } from "../../src/harnesses/harness.ts";
-import type { SandboxTarget } from "../../src/rules.ts";
 import { SandcastleRunner } from "../../src/sandcastle/runner.ts";
 import type { SandboxFactories } from "../../src/sandcastle/sandboxes.ts";
 import type { Rule } from "../../src/rules.ts";
@@ -51,8 +50,8 @@ async function harnessed(
     /** The credentials the harness hands the sandbox, and the env its agent always gets. */
     secrets?: string[];
     launchEnv?: Record<string, string>;
-    /** The sandbox targets the harness runs on. */
-    sandboxes?: SandboxTarget[];
+    /** Whether the harness only runs where the sandbox mounts what it stages; the fake cloud sandbox does not. */
+    needsHostStaging?: boolean;
     /** The tool calls the harness finds in a raw line of its agent's output. */
     parseRawLine?: (line: string) => ToolCall[];
   } = {},
@@ -63,7 +62,7 @@ async function harnessed(
   let runOptions: Record<string, unknown> | undefined;
   const harness: Harness = {
     name: "claude",
-    sandboxes: options.sandboxes ?? ["local"],
+    needsHostStaging: options.needsHostStaging ?? true,
     async prepare(job) {
       events.push("prepare");
       jobs.push(job);
@@ -102,7 +101,10 @@ async function harnessed(
   const runner = new SandcastleRunner({
     repoPath: "/repo",
     harnesses: { claude: harness },
-    sandboxes: { local: { hostStaging: true, create }, cloud: { hostStaging: false, create } },
+    sandboxes: {
+      local: { harnesses: ["claude", "pi"], hostStaging: true, create },
+      cloud: { harnesses: ["claude"], hostStaging: false, create },
+    },
     skillsPath: await skillsRoot(),
     runAgent,
   });
@@ -200,7 +202,7 @@ describe("SandcastleRunner", () => {
   });
 
   it("tells the harness whether the sandbox target mounts what it stages", async () => {
-    const wired = await harnessed({ sandboxes: ["local", "cloud"] });
+    const wired = await harnessed({ needsHostStaging: false });
 
     await wired.runner.run({ ...job, target: "cloud" }, new AbortController().signal);
 
@@ -211,8 +213,29 @@ describe("SandcastleRunner", () => {
     const wired = await harnessed();
 
     expect(wired.runner.supports(rule, "local")).toBe(true);
+    // The harness needs host staging, which the cloud sandbox does not mount.
     expect(wired.runner.supports(rule, "cloud")).toBe(false);
+    expect((await harnessed({ needsHostStaging: false })).runner.supports(rule, "cloud")).toBe(true);
+    // Not configured.
     expect(wired.runner.supports({ ...rule, harness: "pi" }, "local")).toBe(false);
+  });
+
+  it("never runs a harness in a sandbox whose image does not ship its agent", async () => {
+    const piHarness = { name: "pi" as const, needsHostStaging: false, prepare: async () => { throw new Error("staged"); }, parseRawLine: () => [] };
+    const runner = new SandcastleRunner({
+      repoPath: "/repo",
+      harnesses: { pi: piHarness },
+      sandboxes: {
+        local: { harnesses: ["claude", "pi"], hostStaging: true, create: async () => ({ provider: {} as SandboxProvider }) },
+        cloud: { harnesses: ["claude"], hostStaging: false, create: async () => ({ provider: {} as SandboxProvider }) },
+      },
+    });
+    const piRule = { ...rule, harness: "pi" as const };
+
+    expect(runner.supports(piRule, "cloud")).toBe(false);
+    await expect(runner.run({ ...job, rule: piRule, target: "cloud" }, new AbortController().signal)).rejects.toThrow(
+      'harness "pi" is not supported in the cloud sandbox (it runs on: local)',
+    );
   });
 
   it("refuses a rule whose harness is not configured", async () => {
@@ -289,6 +312,21 @@ describe("SandcastleRunner and the run's records", () => {
       "agent raw: NOTHING",
       "agent tool: Bash(npm test)",
     ]);
+  });
+
+  it("leaves out the harness's calls to the tools Sandcastle types itself, so they are not recorded twice", async () => {
+    const { run, reader } = await openRun();
+    const wired = await harnessed({
+      parseRawLine: (line) => (line === "BASH_AND_READ" ? [{ tool: "Bash", text: "npm test" }, { tool: "Read", text: "src/a.ts" }] : []),
+      stream: [
+        { type: "raw", line: "BASH_AND_READ", iteration: 1, timestamp: at },
+        { type: "toolCall", name: "Bash", formattedArgs: "npm test", iteration: 1, timestamp: at },
+      ],
+    });
+
+    await wired.runner.run({ ...job, run }, new AbortController().signal);
+
+    expect(await timelineOf(reader, run)).toEqual(["agent raw: BASH_AND_READ", "agent tool: Read(src/a.ts)", "agent tool: Bash(npm test)"]);
   });
 
   it("logs Sandcastle to a file inside the run's directory", async () => {
