@@ -150,6 +150,11 @@ type RunningJob = Omit<AgentJob, "run"> & {
  */
 export class Dispatcher {
   private readonly running = new Map<CardId, RunningJob>();
+  /**
+   * The specs this process claimed. A run is only ever closed as interrupted by the startup sweep, so an interrupted
+   * closing run of one of these predates a human's move back to the claim: it no longer makes the spec a stale claim.
+   */
+  private readonly specsClaimedHere = new Set<CardId>();
   /** The latest base fetch; the one at startup succeeded, or the dispatcher would not be running. */
   private baseFetch: DispatcherStatus["baseFetch"] = "ok";
   /** The latest of the polls failing in a row; cleared by the next successful poll. */
@@ -447,6 +452,7 @@ export class Dispatcher {
    */
   private async claimSpec(card: Pick<Card, "id" | "key">, rule: Rule): Promise<void> {
     await this.board.moveCard(card.id, rule.claim);
+    this.specsClaimedHere.add(card.id);
     try {
       await this.board.comment(card.id, formatSpecStarted(card, rule.claim), rule.role);
     } catch (error) {
@@ -461,14 +467,15 @@ export class Dispatcher {
    * removing the label only stops the promotion: running sub-cards finish. While any sub-card is not done the spec
    * stays live, never a stale claim. Once every sub-card is done, closing starts unless the spec's latest closing run
    * was interrupted: a restart never resumes closing on its own, so the spec is a stale claim, moved to Blocked
-   * (ADR 0002). A closing run already alive was skipped by the tick's running-cards check.
+   * (ADR 0002). Once this process has claimed the spec again, that interrupted run predates the human's move and
+   * closing restarts. A closing run already alive was skipped by the tick's running-cards check.
    */
   private async reconcileSpec(card: Card, rule: Rule): Promise<void> {
     const subCards = await this.board.subCards(card.id);
     if (card.labels.includes(this.config.autopilotLabel)) await this.promoteFrontier(subCards, rule.trigger);
     if (subCards.some((sub) => sub.state !== this.config.doneState)) return;
     const latest = await this.records.latestRun(card.repository, card.key);
-    if (latest?.outcome === "interrupted") {
+    if (latest?.outcome === "interrupted" && !this.specsClaimedHere.has(card.id)) {
       await this.staleClaim(card, rule);
       return;
     }

@@ -2153,6 +2153,38 @@ describe("Closing a finished spec", () => {
     expect(board.card(cardId("9")).state).toBe("Blocked");
     expect(board.comments.at(-1)?.markdown).toContain("Move the card back to \"Ready\"");
   });
+
+  it("restarts closing from the reviewer when a spec blocked by an interrupted closing run is moved back to Ready", async () => {
+    const { publisher, integration } = publishing();
+    const dir = recordsDir();
+    const writer = new RecordsWriter({ dir });
+    const { board, runner, dispatcher } = setup(
+      finishedSpec(subCard("1", { state: "Done" })).map((c) => (c.id === "9" ? { ...c, labels: ["agent", "autopilot"] } : c)),
+      config(),
+      { publisher, integration, writer },
+    );
+    await writer.openRun({
+      repository: "acme/menu" as Repository,
+      cardKey: "MEN-9" as CardKey,
+      cardTitle: "Card 9",
+      boardId: BOARD_ID,
+      role: "integrator",
+      harness: "claude",
+      model: "sonnet",
+      target: "local",
+      branch: "agent/men-9",
+    });
+    await writer.closeOpenRuns(BOARD_ID);
+    await dispatcher.tick();
+    expect(board.card(cardId("9")).state).toBe("Blocked");
+
+    await board.moveCard(cardId("9"), "Ready");
+    await dispatcher.tick(); // claims the spec back to In Progress
+    await dispatcher.tick(); // reconciles it: the interrupted run predates the human's move, so closing restarts
+
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(runner.runsFor("9").map((run) => run.job.rule.role)).toEqual(["reviewer"]);
+  });
 });
 
 describe("Stopping a spec", () => {
