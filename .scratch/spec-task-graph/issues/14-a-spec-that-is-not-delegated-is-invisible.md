@@ -10,9 +10,9 @@ This replaces the red test written during the branch review ("closes a spec with
 
 **Blocked by:** 11, 12
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A delegated sub-card of a spec that is not delegated, moved to `Ready`, is built without autopilot and its spec is never moved, even when the spec carries `autopilot`
-- [ ] A spec that is not delegated in a claim state is never reconciled: no promotion, no closing, no move to `Done`
-- [ ] A spec that is not delegated in `Ready` with `autopilot` is never claimed
-- [ ] `specSeenDelegated` is gone, and stopping a delegated spec still stops its sub-cards' agents
+- [x] A delegated sub-card of a spec that is not delegated, moved to `Ready`, is built without autopilot and its spec is never moved, even when the spec carries `autopilot`
+- [x] A spec that is not delegated in a claim state is never reconciled: no promotion, no closing, no move to `Done`
+- [x] A spec that is not delegated in `Ready` with `autopilot` is never claimed
+- [x] `specSeenDelegated` is gone, and stopping a delegated spec still stops its sub-cards' agents
