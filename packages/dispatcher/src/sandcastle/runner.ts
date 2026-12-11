@@ -1,27 +1,18 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AgentStreamEvent, Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
+import { type AgentStreamEvent, Output, run } from "@ai-hero/sandcastle";
 import type { NewEvent } from "@baton/dispatcher-records";
 import { z } from "zod";
-import type { AgentJob, AgentOutcome, AgentRunner, Logger, RunSink } from "./dispatcher.ts";
-import type { Harness, HarnessName, SandboxExtras, ToolCall } from "./harnesses/harness.ts";
-import type { Rule, SandboxTarget } from "./rules.ts";
-import { defaultSkillsPath, loadManifest } from "./skills.ts";
+import type { AgentJob, AgentOutcome, AgentRunner, Logger, RunSink } from "../dispatcher.ts";
+import type { Harness, HarnessName, ToolCall } from "../harnesses/harness.ts";
+import type { Rule, SandboxTarget } from "../rules.ts";
+import { defaultSkillsPath, loadManifest } from "../skills.ts";
+import { agentFor } from "./agents.ts";
+import type { SandboxFactories } from "./sandboxes.ts";
 
 const agentResultSchema = z.object({
   status: z.enum(["done", "blocked"]),
   summary: z.string().min(1),
 });
-
-/** What one run needs from a sandbox target: the provider, extra agent env, and cleanup once the run is over. */
-export type PreparedSandbox = {
-  provider: SandboxProvider;
-  agentEnv?: Record<string, string>;
-  dispose?: () => Promise<void>;
-};
-
-export type SandboxFactories = Record<SandboxTarget, (extras: SandboxExtras) => Promise<PreparedSandbox>>;
 
 export type SandcastleRunnerOptions = {
   /** Host checkout the agents work on. Each run's branch gets its own worktree under `.sandcastle/`. */
@@ -47,31 +38,35 @@ export class SandcastleRunner implements AgentRunner {
   }
 
   supports(rule: Rule, target: SandboxTarget): boolean {
-    return this.options.harnesses[rule.harness]?.sandboxes.includes(target) ?? false;
+    const harness = this.options.harnesses[rule.harness];
+    const sandbox = this.options.sandboxes[target];
+    return harness !== undefined && sandbox.harnesses.includes(harness.name) && (!harness.needsHostStaging || sandbox.hostStaging);
   }
 
   async run({ card, rule, target, branch, base, run: sink, promptArgs }: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
     const harness = this.options.harnesses[rule.harness];
     if (!harness) throw new Error(`harness "${rule.harness}" is not configured`);
     if (!this.supports(rule, target)) {
-      throw new Error(`harness "${rule.harness}" is not supported in the ${target} sandbox (it runs on: ${harness.sandboxes.join(", ")})`);
+      const runsOn = (Object.keys(this.options.sandboxes) as SandboxTarget[]).filter((other) => this.supports(rule, other));
+      throw new Error(`harness "${rule.harness}" is not supported in the ${target} sandbox (it runs on: ${runsOn.join(", ") || "none"})`);
     }
     const skillsPath = this.options.skillsPath ?? defaultSkillsPath();
     const skills = { pool: join(skillsPath, "pool"), names: await loadManifest(skillsPath, rule.role) };
+    const sandboxTarget = this.options.sandboxes[target];
     // The transcript lands in the run's directory, out of the operator's own harness home.
     const prepared = await harness.prepare({
       rule,
       skills,
       checkout: { path: this.options.repoPath, baseRef: base },
+      hostStaging: sandboxTarget.hostStaging,
       ...(sink ? { transcriptDir: sink.transcriptDir } : {}),
     });
     try {
-      const sandbox = await this.options.sandboxes[target]({ mounts: prepared.mounts, env: prepared.env });
+      const sandbox = await sandboxTarget.create({ mounts: prepared.mounts, env: prepared.env });
       const stream = sink ? new StreamForwarder(sink, card.key, this.log, (line) => harness.parseRawLine(line)) : undefined;
       try {
         // The sandbox decides which of the harness's env it exports (cloud drops host paths).
-        const sandboxEnv = sandbox.agentEnv ?? {};
-        const agent = prepared.agent(sandboxEnv);
+        const agent = agentFor(prepared.launch, sandbox.agentEnv ?? {});
         // Every credential the harness hands the run is redacted from the records, even when the agent prints it.
         // The rest of the sandbox env (paths, model aliases, base URLs) stays readable.
         sink?.addSecrets(prepared.secrets);
@@ -108,6 +103,9 @@ export class SandcastleRunner implements AgentRunner {
   }
 }
 
+/** The tools Sandcastle types in its own stream: the harness's calls to them are left out, so they are not recorded twice. */
+const TYPED_BY_SANDCASTLE = new Set(["Bash", "WebSearch", "WebFetch", "Agent"]);
+
 /**
  * Turns Sandcastle's agent stream into agent events on the run's timeline. Sandcastle calls back synchronously
  * and swallows errors, so each event is appended without waiting (the run's handle keeps them in order) and a
@@ -131,13 +129,15 @@ class StreamForwarder {
   }
 
   get logFile(): string {
-    return this.sink.sandcastleLog;
+    return this.sink.runnerLog;
   }
 
   forward(event: AgentStreamEvent): void {
     this.append(agentEvent(event));
     if (event.type !== "raw") return;
-    for (const { tool, text } of this.toolCallsIn(event.line)) this.append({ kind: "tool", tool, text });
+    for (const { tool, text } of this.toolCallsIn(event.line)) {
+      if (!TYPED_BY_SANDCASTLE.has(tool)) this.append({ kind: "tool", tool, text });
+    }
   }
 
   private append(event: Omit<NewEvent, "source">): void {
@@ -164,26 +164,3 @@ function agentEvent(event: AgentStreamEvent): Omit<NewEvent, "source"> {
       return { kind: "raw", text: event.line };
   }
 }
-
-export const defaultSandboxes: SandboxFactories = {
-  local: async (extras: SandboxExtras) => {
-    // Claude Code writes to /tmp/claude-<uid> unless told otherwise, and native sandboxes keep /tmp
-    // read-only, so each run gets its own writable temp dir. Mounts must use the resolved host path.
-    const tmp = await realpath(await mkdtemp(join(tmpdir(), "kanban-agent-")));
-    const mounts = [{ hostPath: tmp, sandboxPath: tmp }, ...extras.mounts];
-    const provider =
-      process.platform === "darwin"
-        ? (await import("@ai-hero/sandcastle/sandboxes/seatbelt")).seatbelt({ mounts })
-        : (await import("@ai-hero/sandcastle/sandboxes/bwrap")).bwrap({ mounts });
-    return {
-      provider,
-      agentEnv: { CLAUDE_CODE_TMPDIR: tmp, ...extras.env },
-      dispose: () => rm(tmp, { recursive: true, force: true }),
-    };
-  },
-  cloud: async () => {
-    // The cloud sandbox cannot mount host paths, so staged skills (extras) are ignored.
-    const { e2b } = await import("@ai-hero/sandcastle/sandboxes/e2b");
-    return { provider: e2b({ template: "claude" }) };
-  },
-};

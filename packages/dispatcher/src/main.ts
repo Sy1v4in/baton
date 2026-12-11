@@ -9,7 +9,8 @@ import { integrationBranches } from "./integration.ts";
 import { networkFailure } from "./network.ts";
 import { openPublishing } from "./publisher.ts";
 import { validateConfig } from "./rules.ts";
-import { defaultSandboxes, SandcastleRunner } from "./runner.ts";
+import { SandcastleRunner } from "./sandcastle/runner.ts";
+import { defaultSandboxes } from "./sandcastle/sandboxes.ts";
 
 const config = loadConfig(process.env);
 await assertWorktree(config.repoPath);

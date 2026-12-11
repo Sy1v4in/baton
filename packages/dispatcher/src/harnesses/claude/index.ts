@@ -1,7 +1,6 @@
 import { join } from "node:path";
-import { claudeCode } from "@ai-hero/sandcastle";
 import { accessSecrets, type ModelAccess, resolveAccess } from "../../model-access.ts";
-import type { Harness, HarnessModule } from "../harness.ts";
+import type { Harness, HarnessModule, SessionStore } from "../harness.ts";
 import { copyPoolEntries, stageConfigHome } from "../staging.ts";
 import { claudeAccessEnv } from "./access.ts";
 import { parseClaudeLine } from "./stream.ts";
@@ -20,44 +19,38 @@ export function claudeSettingsFromEnv(env: NodeJS.ProcessEnv): ClaudeSettings {
 export type ClaudeHarnessOptions = {
   access: ModelAccess;
   settings?: ClaudeSettings;
-  /** Sandcastle provider factory, injectable so tests can observe its options. */
-  provider?: typeof claudeCode;
 };
 
-/** Claude Code on Sandcastle. */
-export function createClaudeHarness({ access, settings = { modelAliases: {} }, provider = claudeCode }: ClaudeHarnessOptions): Harness {
+/** Claude Code's launch: no option beyond what every harness resolves. */
+export type ClaudeLaunch = { harness: "claude"; model: string; env: Record<string, string>; sessions: SessionStore };
+
+/** Claude Code, with the role's skills in a redirected config home when the sandbox mounts it. */
+export function createClaudeHarness({ access, settings = { modelAliases: {} } }: ClaudeHarnessOptions): Harness {
   return {
     name: "claude",
-    sandboxes: ["local", "cloud"],
-    async prepare({ rule, skills, transcriptDir }) {
+    needsHostStaging: false,
+    async prepare({ rule, skills, transcriptDir, hostStaging }) {
       const resolved = await resolveAccess(access);
-      const reach = claudeAccessEnv(resolved);
-      // Without skills there is nothing to stage: Claude keeps its default home inside the sandbox.
+      // Without skills, or in a sandbox that mounts nothing of the host, Claude keeps its default home inside the sandbox.
       const home =
-        skills.names.length > 0
+        hostStaging && skills.names.length > 0
           ? await stageConfigHome((root) => copyPoolEntries(skills.pool, skills.names, join(root, ".claude", "skills"), "skill"))
           : undefined;
-      const env: Record<string, string> = home ? { [CONFIG_ENV]: join(home.root, ".claude") } : {};
+      const configDir = home ? join(home.root, ".claude") : undefined;
+      const env: Record<string, string> = configDir ? { [CONFIG_ENV]: configDir } : {};
       return {
         mounts: home ? [{ hostPath: home.root, sandboxPath: home.root }] : [],
         env,
         secrets: accessSecrets(resolved),
-        agent(sandboxEnv) {
-          // The gateway was chosen at startup: its env wins over anything the sandbox brings.
-          const agentEnv = { ...sandboxEnv, ...settings.modelAliases, ...reach };
-          // A redirected config home moves the transcripts with it: point the capture there, or Sandcastle
-          // fails to find the session file (ENOENT). The cloud sandbox drops the host-path env, so the
-          // override only applies when the sandbox actually exported the config home.
-          const configDir = agentEnv[CONFIG_ENV];
-          const sessionStorage = {
-            ...(configDir ? { sandboxProjectsDir: join(configDir, "projects") } : {}),
-            ...(transcriptDir ? { hostProjectsDir: transcriptDir } : {}),
-          };
-          return provider(rule.model, {
-            env: agentEnv,
-            captureSessions: true,
-            ...(Object.keys(sessionStorage).length > 0 ? { sessionStorage } : {}),
-          });
+        launch: {
+          harness: "claude",
+          model: rule.model,
+          env: { ...settings.modelAliases, ...claudeAccessEnv(resolved) },
+          // A redirected config home moves the transcripts with it: the session store must look there.
+          sessions: {
+            ...(configDir ? { sandboxDir: join(configDir, "projects") } : {}),
+            ...(transcriptDir ? { hostDir: transcriptDir } : {}),
+          },
         },
         dispose: async () => home?.dispose(),
       };
