@@ -13,15 +13,15 @@ One work item on the board, targeting one repository; its key is unique only wit
 _Avoid_: task, item.
 
 **Spec**:
-A card that has sub-cards. Being a spec is structural, never declared by a label: a spec is planned work, and it is never built as a single unit.
+A card that has sub-cards. Being a spec is structural, never declared by a label: a spec is planned work, and it is never built as a single unit. Only a delegated spec is claimed, moved or closed by the dispatcher.
 _Avoid_: epic, parent issue, spec card.
 
 **Sub-card**:
-A card that belongs to a spec — one tracer-bullet slice of it. A card with neither a parent nor sub-cards is built the same way. A sub-card is done once integrated; only its spec gets a pull request.
+A card that belongs to a spec — one tracer-bullet slice of it. Its spec's autopilot, read when the sub-card is claimed, decides how it lands: under autopilot it is done once integrated and only its spec gets a pull request; without it, it is built like a card with neither a parent nor sub-cards, from the base branch to its own pull request.
 _Avoid_: task, ticket, sub-issue (the GitHub and Linear name for the same link).
 
 **Autopilot**:
-The label on a spec that lets the dispatcher chain its sub-cards: while the spec sits in its claim state and carries it, every sub-card that waits in its backlog state, carries the label gate and has no open blocker is moved to `Ready`. Without it, each sub-card starts only when a human switches it on.
+What lets the dispatcher chain a delegated spec's sub-cards, marked by a label on the spec: while the spec sits in its claim state and carries it, every delegated sub-card that waits in its backlog state and has no open blocker is moved to `Ready`, and each sub-card claimed meanwhile is integrated rather than published. Without it, each sub-card starts only when a human switches it on, and goes up as its own pull request.
 _Avoid_: auto mode, chaining mode.
 
 **Integrator**:
@@ -37,7 +37,7 @@ The linear branch, kept on the repository's remote, that a spec's sub-cards are 
 _Avoid_: feature branch, spec branch.
 
 **Integrated**:
-A sub-card whose work is rebased onto its spec's integration branch. Integration moves it to `Done`, which is what unblocks the sub-cards it blocks.
+A sub-card claimed under its spec's autopilot whose work is rebased onto its spec's integration branch. Integration moves it to `Done`, which is what unblocks the sub-cards it blocks.
 
 **State**:
 The column a card sits in (`Backlog`, the only one autopilot promotes from, `Ready`, `In Progress`, `In Review`, `Blocked`, plus a terminal `Done`, which the dispatcher reaches only for an integrated sub-card). On GitHub Projects v2 this is the value of the project's Status single-select field, not the issue's open/closed state.
@@ -54,8 +54,12 @@ The mapping `trigger → claim → success/failure` for one agent role (e.g. bui
 The named persona a run is for: `builder` behind a rule, `reviewer` and `integrator` chained by the dispatcher itself to integrate a sub-card or close a spec. The agent runs in a sandbox, receives only the card's title and description, and reports a structured `{status, summary}` — it never sees board or GitHub credentials.
 _Avoid_: worker.
 
+**Delegated**:
+A card the team handed to agents. The dispatcher touches only delegated cards: the others are the team's regular work and stay untouched, and a spec that is not delegated is invisible to it, whatever its sub-cards.
+_Avoid_: claimable (that is the dispatch predicate), agent card.
+
 **Label gate**:
-The issue label a card must carry for the dispatcher to touch it (`agent` on Linear, `ready-for-agent` on GitHub). Cards without it are the team's regular work and stay untouched.
+The issue label that marks a card delegated (`agent` on Linear, `ready-for-agent` on GitHub). Only the board adapters read it.
 
 **Dispatch predicate**:
 The conditions that make a card eligible for dispatch (GitHub): it sits in `Ready`, carries the label gate, and has neither an **assignee** nor a **Driver** value. The claim gives it both, so a dispatched card no longer matches the predicate.
