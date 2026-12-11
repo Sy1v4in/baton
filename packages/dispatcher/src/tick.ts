@@ -1,4 +1,4 @@
-import type { CardVerdict, IgnoredReason, WaitingReason } from "@baton/dispatcher-records";
+import type { CardVerdict, IgnoredReason, RunOutcome, WaitingReason } from "@baton/dispatcher-records";
 import type { Card, CardId, IgnoredCard, Parent } from "./board.ts";
 import { integrationBranchOf } from "./branches.ts";
 import type { Rule, SandboxTarget } from "./rules.ts";
@@ -45,15 +45,32 @@ export type TickCommand =
   /** How a requested run's start went: the base as fetched, the spec claimed first, and the step that failed. */
   | { type: "ReportStart"; card: Card; baseFetch: BaseFetch; specClaimed?: CardId; failure?: StartFailure }
   | { type: "ReportSpecClaim"; card: Card; failure?: { error: unknown } }
-  /** A spec's reconciliation is over; it may have fetched the base to weigh what is left to deliver. */
-  | { type: "ReportSpecReconciled"; card: Card; baseFetch: BaseFetch };
+  /** A spec's sub-cards as the board reads them now, in every state, delegated or not. */
+  | { type: "ReportSubCards"; card: Card; rule: Rule; subCards: Card[] }
+  /**
+   * Whether a finished spec's integration branch holds commits the base does not, both fetched this tick; absent
+   * when that could not be told (the error is logged), and the spec stays where it is until the next tick.
+   */
+  | { type: "ReportDelivery"; card: Card; rule: Rule; baseFetch: BaseFetch; undelivered?: boolean }
+  /**
+   * The outcome of the spec's latest run, with what the dispatcher sees of itself now: whether this process claimed
+   * the spec, and its free slots.
+   */
+  | { type: "ReportLatestRun"; card: Card; rule: Rule; latestOutcome?: RunOutcome; claimedHere: boolean; freeSlots: number };
 
 export type TickEvent =
   | { type: "CardIgnored"; card: Card; reason: IgnoredReason }
   /** `cause`: the error that holds the card back, which the dispatcher logs. */
   | { type: "CardWaited"; card: Card; reason: WaitingReason; cause?: unknown }
   | { type: "ClaimFoundStale"; card: Card; rule: Rule }
-  | { type: "SpecReconciliationDue"; card: Card; rule: Rule; baseFetch: BaseFetch }
+  | { type: "SpecReconciliationDue"; card: Card; rule: Rule }
+  | { type: "SubCardPromotionRequested"; subCard: Card; trigger: string }
+  /** The board said the card has sub-cards, then read none: an empty read must never finish the spec. */
+  | { type: "SubCardsMissing"; card: Card }
+  | { type: "DeliveryCheckRequested"; card: Card; rule: Rule; baseFetch: BaseFetch }
+  | { type: "LatestRunCheckRequested"; card: Card; rule: Rule }
+  | { type: "SpecFinishRequested"; card: Card; rule: Rule }
+  | { type: "ClosingRequested"; card: Card; rule: Rule }
   | { type: "SpecClaimRequested"; card: Card; rule: Rule }
   /**
    * `landsOn`: the integration branch a sub-card under autopilot lands on. `claimSpecFirst`: the delegated spec the
@@ -68,6 +85,8 @@ export type TickEvent =
 export type TickRules = {
   rules: Rule[];
   doneState: string;
+  /** The only state autopilot promotes a spec's sub-cards from. */
+  backlogState: string;
   /** Whether the dispatcher publishes and has integration branches: what lets specs and sub-cards land at all. */
   publishes: boolean;
   /** Whether the rule's harness runs on `target`. Asked before the claim: a card it cannot run is never claimed. */
@@ -75,7 +94,7 @@ export type TickRules = {
 };
 
 /** The decisions of one tick, card by card: which cards are ignored, wait, start, or are reconciled as specs. */
-export function tickDecider({ rules, doneState, publishes, supports }: TickRules): Decider<TickState, TickCommand, TickEvent> {
+export function tickDecider({ rules, doneState, backlogState, publishes, supports }: TickRules): Decider<TickState, TickCommand, TickEvent> {
   const ruleByTrigger = new Map(rules.map((rule) => [rule.trigger, rule]));
   const ruleByClaim = new Map(rules.map((rule) => [rule.claim, rule]));
 
@@ -86,11 +105,9 @@ export function tickDecider({ rules, doneState, publishes, supports }: TickRules
     const claimedBy = ruleByClaim.get(card.state);
     if (claimedBy) {
       if (!card.hasSubCards) return [{ type: "ClaimFoundStale", card, rule: claimedBy }];
-      // A spec in its claim state is reconciled every tick: with autopilot its frontier is promoted, it stays live
-      // while any sub-card is not done, and once every sub-card is done and no closing run is alive, it moves to Done
-      // when nothing is left to deliver, or closing starts. Unless, with work to deliver, the spec's latest closing
-      // run was interrupted: then it is a stale claim, moved to Blocked.
-      return [{ type: "SpecReconciliationDue", card, rule: claimedBy, baseFetch: state.baseFetch }];
+      // A spec in its claim state is reconciled every tick, from its sub-cards as the board reads them now. A closing
+      // run already alive made it a running card above.
+      return [{ type: "SpecReconciliationDue", card, rule: claimedBy }];
     }
     const rule = ruleByTrigger.get(card.state);
     if (!rule) return [];
@@ -136,9 +153,52 @@ export function tickDecider({ rules, doneState, publishes, supports }: TickRules
         const { card, failure } = command;
         return failure ? [waited(card, claimFailed(failure.error), failure.error)] : [{ type: "SpecClaimed", specId: card.id }];
       }
-      case "ReportSpecReconciled":
-        return fetched(state, command.baseFetch);
+      case "ReportSubCards":
+        return reconcile(command, state);
+      case "ReportDelivery": {
+        const { card, rule, undelivered } = command;
+        const fetches = fetched(state, command.baseFetch);
+        if (undelivered === undefined) return fetches;
+        // With nothing to deliver, every slice reached the base through its own pull request.
+        return [...fetches, { type: undelivered ? "LatestRunCheckRequested" : "SpecFinishRequested", card, rule }];
+      }
+      case "ReportLatestRun": {
+        const { card, rule, latestOutcome, claimedHere, freeSlots } = command;
+        // A restart never resumes closing on its own, so a spec whose latest closing run was interrupted is a stale
+        // claim, moved to Blocked (ADR 0002). Once this process has claimed the spec again, that interrupted run
+        // predates the human's move and closing restarts.
+        if (latestOutcome === "interrupted" && !claimedHere) return [{ type: "ClaimFoundStale", card, rule }];
+        if (freeSlots <= 0) return []; // closing waits for a slot like any run
+        return [{ type: "ClosingRequested", card, rule }];
+      }
     }
+  }
+
+  /**
+   * Reconciles a spec in its claim state. While it carries autopilot its frontier is promoted, and removing the label
+   * only stops the promotion: running sub-cards finish. While any sub-card is not done the spec stays live, never a
+   * stale claim. Once every sub-card is done, what the spec still has to deliver decides how it ends, not its mode,
+   * which may have changed along the way: a repository that does not publish has nothing to deliver, and the spec
+   * moves to the done state.
+   */
+  function reconcile({ card, rule, subCards }: Extract<TickCommand, { type: "ReportSubCards" }>, state: TickState): TickEvent[] {
+    if (subCards.length === 0) return [{ type: "SubCardsMissing", card }];
+    if (subCards.some((sub) => sub.state !== doneState)) {
+      if (!card.autopilot) return [];
+      return frontierOf(subCards).map((subCard) => ({ type: "SubCardPromotionRequested", subCard, trigger: rule.trigger }));
+    }
+    if (!publishes) return [{ type: "SpecFinishRequested", card, rule }];
+    return [{ type: "DeliveryCheckRequested", card, rule, baseFetch: state.baseFetch }];
+  }
+
+  /**
+   * Autopilot chains a spec: every delegated sub-card that waits in the backlog state, has no open blocker and is not
+   * a nested spec is moved to the spec rule's trigger state, where the usual path picks it up on a later tick, within
+   * the slots. Any other sub-card is never touched: a `Blocked`, `In review` or `Done` one is never re-run, one that is
+   * not delegated is left to humans.
+   */
+  function frontierOf(subCards: Card[]): Card[] {
+    return subCards.filter((sub) => sub.state === backlogState && sub.delegated && !hasOpenBlocker(sub, doneState) && !sub.hasSubCards);
   }
 
   return { initialState, decide, evolve };
@@ -199,7 +259,7 @@ function waited(card: Card, reason: WaitingReason, cause?: unknown): TickEvent {
 }
 
 /** A blocker is open until it reaches the board's done state; a card with one never starts. */
-export function hasOpenBlocker(card: Card, doneState: string): boolean {
+function hasOpenBlocker(card: Card, doneState: string): boolean {
   return card.blockedBy.some((blocker) => blocker.state !== doneState);
 }
 
