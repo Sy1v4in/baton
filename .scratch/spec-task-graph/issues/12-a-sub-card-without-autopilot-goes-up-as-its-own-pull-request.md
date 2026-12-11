@@ -11,11 +11,11 @@ Its delegated spec still moves to its claim state when the sub-card is claimed. 
 
 **Blocked by:** 11
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A sub-card claimed while its delegated spec has no `autopilot` forks from `origin/main`, publishes its own pull request and moves to `In review`; the integration seam is never called for it
-- [ ] A sub-card claimed under autopilot is integrated exactly as today
-- [ ] Adding or removing `autopilot` on the spec while a sub-card runs does not change where that sub-card lands
-- [ ] A sub-card in `In review` keeps its dependants ignored with `open blocker` until it is `Done`
-- [ ] Without publishing, a sub-card without autopilot is built like a standalone card, and one under autopilot is still ignored with `publishing disabled`
-- [ ] README and `CONTEXT.md` describe both modes
+- [x] A sub-card claimed while its delegated spec has no `autopilot` forks from `origin/main`, publishes its own pull request and moves to `In review`; the integration seam is never called for it
+- [x] A sub-card claimed under autopilot is integrated exactly as today
+- [x] Adding or removing `autopilot` on the spec while a sub-card runs does not change where that sub-card lands
+- [x] A sub-card in `In review` keeps its dependants ignored with `open blocker` until it is `Done`
+- [x] Without publishing, a sub-card without autopilot is built like a standalone card, and one under autopilot is still ignored with `publishing disabled`
+- [x] README and `CONTEXT.md` describe both modes

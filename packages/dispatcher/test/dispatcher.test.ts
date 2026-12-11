@@ -1435,8 +1435,13 @@ function publishing() {
   return { publisher: new FakePublisher(), integration: new FakeIntegration() };
 }
 
-/** Spec MEN-9 in `state`, and its sub-cards as given. */
+/** Spec MEN-9 in `state`, delegated and under autopilot, and its sub-cards as given. */
 function specWith(state: string, ...subCards: StoredCard[]): StoredCard[] {
+  return [card("9", { state, hasSubCards: true, labels: ["agent", "autopilot"] }), ...subCards];
+}
+
+/** Spec MEN-9 in `state`, delegated without autopilot: its sub-cards go up as their own pull requests. */
+function specWithoutAutopilot(state: string, ...subCards: StoredCard[]): StoredCard[] {
   return [card("9", { state, hasSubCards: true }), ...subCards];
 }
 
@@ -1715,6 +1720,21 @@ describe("Sub-card on its spec's integration branch", () => {
     expect(board.card(cardId("1")).state).toBe("In Review");
   });
 
+  it("keeps the mode it was claimed with when autopilot is removed from its spec while it runs", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    board.add({ ...board.card(cardId("9")), labels: ["agent"] });
+    await dispatcher.tick();
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(integration.calls.at(-1)).toBe("land agent/men-1 on agent/men-9");
+    expect(publisher.calls).toEqual([]);
+    expect(board.card(cardId("1")).state).toBe("Done");
+  });
+
   it("claims a spec once when several of its sub-cards are claimed in the same tick", async () => {
     const { board, runner, dispatcher } = setup(specWith("Backlog", subCard("1"), subCard("2")), config(), publishing());
     const move = vi.spyOn(board, "moveCard");
@@ -1724,6 +1744,102 @@ describe("Sub-card on its spec's integration branch", () => {
     expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1", "2"]);
     expect(move.mock.calls.filter(([id]) => id === "9")).toEqual([["9", "In Progress"]]);
     expect(board.comments.filter((comment) => comment.cardId === "9")).toHaveLength(1);
+  });
+});
+
+describe("Sub-card without autopilot", () => {
+  it("forks from the base, opens its own pull request and moves to In review, never touching the integration branch", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specWithoutAutopilot("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(runner.runFor("1").job).toMatchObject({ branch: "agent/men-1", base: "origin/main", promptArgs: { BASE_BRANCH: "origin/main" } });
+    runner.runFor("1").finish(outcome("done", "Added the endpoint."));
+    await dispatcher.idle();
+
+    expect(integration.calls).toEqual([]);
+    expect(publisher.calls.map((call) => call.card.id)).toEqual(["1"]);
+    expect(board.card(cardId("1")).state).toBe("In Review");
+    expect(board.comments.at(-1)).toEqual({
+      cardId: "1",
+      author: "builder",
+      markdown: [
+        "**Status:** done",
+        "**Branch:** `agent/men-1`",
+        "**Commits:** `012345678`",
+        "**Pull request:** https://github.com/Sy1v4in/psst/pull/9",
+        "",
+        "Added the endpoint.",
+      ].join("\n"),
+    });
+  });
+
+  it("keeps the mode it was claimed with when autopilot is added to its spec while it runs", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specWithoutAutopilot("Backlog", subCard("1")), config(), { publisher, integration });
+    await dispatcher.tick();
+
+    board.add({ ...board.card(cardId("9")), labels: ["agent", "autopilot"] });
+    await dispatcher.tick();
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(integration.calls).toEqual([]);
+    expect(publisher.calls.map((call) => call.card.id)).toEqual(["1"]);
+    expect(board.card(cardId("1")).state).toBe("In Review");
+  });
+
+  it("keeps the sub-cards it blocks ignored as `open blocker` while it is In review, and lets them start once it is Done", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, reader, dispatcher } = setup(
+      specWithoutAutopilot("In Progress", subCard("1", { state: "In Review" }), subCard("2", { blockedBy: [{ key: "MEN-1" as CardKey, state: "In Review" }] })),
+      config(),
+      { publisher, integration },
+    );
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("2")).state).toBe("Ready");
+    expect(runner.runs).toEqual([]);
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toContainEqual({
+      repository: "acme/menu",
+      cardKey: "MEN-2",
+      title: "Card 2",
+      verdict: "ignored",
+      reason: "open blocker",
+    });
+
+    board.add({ ...board.card(cardId("2")), blockedBy: [{ key: "MEN-1" as CardKey, state: "Done" }] });
+    await dispatcher.tick();
+
+    expect(runner.runFor("2").job.base).toBe("origin/main");
+  });
+
+  it("is built like a standalone card on a repository that does not publish, while one under autopilot is ignored", async () => {
+    const { board, runner, reader, dispatcher } = setup([
+      ...specWithoutAutopilot("Backlog", subCard("1")),
+      card("8", { state: "In Progress", hasSubCards: true, labels: ["agent", "autopilot"] }),
+      card("2", { parent: { id: cardId("8"), key: "MEN-8" as CardKey, state: "In Progress" } }),
+    ]);
+    await dispatcher.tick();
+
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1"]);
+    expect(runner.runFor("1").job.base).toBe("origin/main");
+    expect(board.card(cardId("2")).state).toBe("Ready");
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toContainEqual({
+      repository: "acme/menu",
+      cardKey: "MEN-2",
+      title: "Card 2",
+      verdict: "ignored",
+      reason: "publishing disabled",
+    });
+
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+
+    expect(board.card(cardId("1")).state).toBe("In Review");
   });
 });
 
