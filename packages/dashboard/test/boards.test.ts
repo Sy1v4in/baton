@@ -59,11 +59,11 @@ describe("GET /api/boards", () => {
       newStatus({
         verdicts: [
           { repository: "acme/menu" as Repository, cardKey: "MEN-1" as CardKey, title: "Card MEN-1", verdict: "waiting", reason: "no free slot" },
-          ignored("MEN-2", "no label gate"),
+          ignored("MEN-2", "not delegated"),
           ignored("MEN-3", "Driver present"),
-          ignored("MEN-4", "no label gate"),
+          ignored("MEN-4", "not delegated"),
           ignored("MEN-5", "sandbox target not supported by the rule's harness"),
-          ignored("MEN-6", "no label gate"),
+          ignored("MEN-6", "not delegated"),
           ignored("MEN-7", "open blocker"),
           ignored("MEN-8", "nested spec"),
           ignored("MEN-9", "spec without autopilot"),
@@ -77,7 +77,7 @@ describe("GET /api/boards", () => {
     expect(board.ignored).toEqual([
       { reason: "Driver present", count: 1, cards: [ignored("MEN-3", "Driver present")] },
       { reason: "nested spec", count: 1, cards: [ignored("MEN-8", "nested spec")] },
-      { reason: "no label gate", count: 3, cards: [ignored("MEN-2", "no label gate"), ignored("MEN-4", "no label gate"), ignored("MEN-6", "no label gate")] },
+      { reason: "not delegated", count: 3, cards: [ignored("MEN-2", "not delegated"), ignored("MEN-4", "not delegated"), ignored("MEN-6", "not delegated")] },
       { reason: "open blocker", count: 1, cards: [ignored("MEN-7", "open blocker")] },
       { reason: "publishing disabled", count: 1, cards: [ignored("MEN-10", "publishing disabled")] },
       {

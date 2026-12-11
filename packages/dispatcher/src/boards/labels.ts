@@ -5,18 +5,18 @@ import type { Card, Parent } from "../board.ts";
  * only code that reads labels, and the dispatcher only ever sees the needs.
  */
 export type NeedLabels = {
-  /** The label gate (`AGENT_LABEL`): a card without it is not delegated. Unset, every card is delegated. */
-  gate?: string;
+  /** The label that hands a card to agents (`AGENT_LABEL`): a card without it is not delegated. Unset, every card is. */
+  delegated?: string;
   /** The label that lets a spec chain its sub-cards (`AUTOPILOT_LABEL`). */
   autopilot: string;
   /** The label that runs a card in the cloud sandbox instead of the local one (`CLOUD_LABEL`). */
   cloud: string;
 };
 
-/** The board's labels from the environment, the label gate defaulting to the board's own. */
-export function needLabelsFromEnv(env: NodeJS.ProcessEnv, defaultGate: string): NeedLabels {
+/** The board's labels from the environment, the delegation label defaulting to the board's own. */
+export function needLabelsFromEnv(env: NodeJS.ProcessEnv, defaultDelegated: string): NeedLabels {
   return {
-    gate: env.AGENT_LABEL ?? defaultGate,
+    delegated: env.AGENT_LABEL ?? defaultDelegated,
     autopilot: env.AUTOPILOT_LABEL ?? "autopilot",
     cloud: env.CLOUD_LABEL ?? "agent:cloud",
   };
@@ -29,7 +29,7 @@ export function cardNeeds(labels: string[], config: NeedLabels): Pick<Card, "del
 
 /** What a parent spec carrying `labels` needs: whether it is delegated and chains its sub-cards. */
 export function parentNeeds(labels: string[], config: NeedLabels): Pick<Parent, "delegated" | "autopilot"> {
-  return { delegated: config.gate === undefined || labels.includes(config.gate), autopilot: labels.includes(config.autopilot) };
+  return { delegated: config.delegated === undefined || labels.includes(config.delegated), autopilot: labels.includes(config.autopilot) };
 }
 
 /** The names of a GraphQL label connection, the shape both GitHub and Linear return. */

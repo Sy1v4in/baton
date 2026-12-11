@@ -345,7 +345,7 @@ export class GitHubBoard implements Board {
 
 /** The conditions every card the dispatcher acts on meets: delegated, in the board's repository. */
 function missedCondition(card: Card, repository: string): IgnoredReason | undefined {
-  if (!card.delegated) return "no label gate";
+  if (!card.delegated) return "not delegated";
   if (card.repository !== repository) return "unwatched repository";
   return undefined;
 }

@@ -23,7 +23,7 @@ export type ConfiguredBoard = {
    * and `backlog` the only state autopilot promotes a sub-card from.
    */
   defaults: { claim: string; success: string; done: string; backlog: string };
-  /** The labels its cards express their needs with; the label gate defaults to the board's own when `AGENT_LABEL` is unset. */
+  /** The labels its cards express their needs with; the delegation label defaults to the board's own when `AGENT_LABEL` is unset. */
   labels: NeedLabels;
   /** How a pull request names the card so the board links the two: `#12` on GitHub, `MEN-123` on Linear. */
   cardReference(card: Card): string;

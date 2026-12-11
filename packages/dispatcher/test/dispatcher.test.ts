@@ -48,7 +48,7 @@ const reviewer: Rule = {
 const silent = { info() {}, warn() {}, error() {} };
 
 /** The labels the in-memory board reads its cards' needs from. */
-const LABELS: NeedLabels = { gate: "agent", autopilot: "autopilot", cloud: "agent:cloud" };
+const LABELS: NeedLabels = { delegated: "agent", autopilot: "autopilot", cloud: "agent:cloud" };
 
 function card(id: string, overrides: Partial<StoredCard> = {}): StoredCard {
   return { id: cardId(id), key: `MEN-${id}` as CardKey, title: `Card ${id}`, description: "", state: "Ready", labels: ["agent"], repository: "acme/menu" as Repository, blockedBy: [], hasSubCards: false, ...overrides };
@@ -287,7 +287,7 @@ describe("Dispatcher", () => {
     expect((await reader.readRun("acme/menu/MEN-12/1"))?.run.branch).toBe("agent/men-12");
   });
 
-  it("claims a labelled card in a trigger state and starts the rule's agent", async () => {
+  it("claims a delegated card in a trigger state and starts the rule's agent", async () => {
     const { board, runner, dispatcher } = setup([card("1")]);
 
     await dispatcher.tick();
@@ -382,7 +382,7 @@ describe("Dispatcher", () => {
     expect(board.comments.at(-1)?.markdown).toBe('Agent stopped: card was moved to "Backlog".');
   });
 
-  it("stops the agent when a human removes the label gate, saying so rather than that the card moved", async () => {
+  it("stops the agent when a human stops delegating the card, saying so rather than that the card moved", async () => {
     const { board, runner, dispatcher } = setup([card("1")]);
     await dispatcher.tick();
 
@@ -1158,7 +1158,7 @@ describe("Dispatcher status", () => {
     expect(verdicts).toEqual(
       expect.arrayContaining([
         { repository: "acme/menu", cardKey: "MEN-1", title: "Card 1", verdict: "ignored", reason: "Driver present" },
-        { repository: "acme/menu", cardKey: "MEN-2", title: "Card 2", verdict: "ignored", reason: "no label gate" },
+        { repository: "acme/menu", cardKey: "MEN-2", title: "Card 2", verdict: "ignored", reason: "not delegated" },
         { repository: "acme/menu", cardKey: "MEN-3", title: "Card 3", verdict: "ignored", reason: "sandbox target not supported by the rule's harness" },
         { repository: "acme/menu", cardKey: "MEN-5", title: "Card 5", verdict: "ignored", reason: "open blocker" },
       ]),
@@ -1748,7 +1748,7 @@ async function reviewed(runner: ControlledRunner, index = 0): Promise<Controlled
   return nextRunFor(runner, "9", index + 1);
 }
 
-/** Spec MEN-9 in its claim state with `labels` (the label gate and `autopilot` by default), and its sub-cards as given. */
+/** Spec MEN-9 in its claim state with `labels` (delegated and `autopilot` by default), and its sub-cards as given. */
 function autopilotSpec(subCards: StoredCard[], labels = ["agent", "autopilot"]): StoredCard[] {
   return [card("9", { state: "In Progress", hasSubCards: true, labels }), ...subCards];
 }
@@ -1809,7 +1809,7 @@ describe("Autopilot", () => {
     expect(runner.runFor("2").job.base).toBe("origin/agent/men-9");
   });
 
-  it("never promotes a sub-card outside the backlog state, without the label gate, with an open blocker or with sub-cards", async () => {
+  it("never promotes a sub-card outside the backlog state, not delegated, with an open blocker or with sub-cards", async () => {
     const { publisher, integration } = publishing();
     const { board, runner, dispatcher } = setup(
       autopilotSpec([
@@ -2216,11 +2216,11 @@ describe("Stopping a spec", () => {
     expect(board.comments.at(-1)).toMatchObject({ cardId: "1", markdown: expect.stringContaining("No agent is working on this card") });
   });
 
-  it("stops a sub-card's builder when its spec in its claim state loses the label gate", async () => {
+  it("stops a sub-card's builder when its spec in its claim state is no longer delegated", async () => {
     const { publisher, integration } = publishing();
     const { board, runner, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
     await dispatcher.tick();
-    // The spec is seen with the label gate in its claim state: from then on, losing it stops the spec.
+    // The spec is seen delegated in its claim state: from then on, no longer being delegated stops the spec.
     await dispatcher.tick();
 
     board.add({ ...board.card(cardId("9")), labels: [] });
@@ -2293,7 +2293,7 @@ describe("Stopping a spec", () => {
     expect(publisher.calls).toEqual([]);
   });
 
-  it("stops a closing run when its spec loses the label gate", async () => {
+  it("stops a closing run when its spec is no longer delegated", async () => {
     const { publisher, integration } = publishing();
     const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
     await dispatcher.tick();
@@ -2309,7 +2309,7 @@ describe("Stopping a spec", () => {
     });
   });
 
-  it("keeps a sub-card's agent running when its spec never carried the label gate, until the spec leaves its claim state", async () => {
+  it("keeps a sub-card's agent running when its spec was never delegated, until the spec leaves its claim state", async () => {
     const { publisher, integration } = publishing();
     const { board, runner, dispatcher } = setup(
       [card("9", { state: "Backlog", hasSubCards: true, labels: [] }), subCard("1")],

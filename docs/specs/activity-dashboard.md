@@ -6,7 +6,7 @@ Status: accepted · ready-for-agent (grilled with the user, vocabulary in `CONTE
 
 The operator cannot see what the dispatcher and its agents are doing. The dispatcher prints a few console lines and comments on a card only when a run ends; while an agent works, the card says nothing beyond "In progress", and there is no way to go from a card on the board to what its agent is doing or did. Nothing survives a restart: the dispatcher keeps its runs in memory, and the harness transcripts land in the operator's personal Claude Code and pi homes, mixed with their own sessions and never cleaned up.
 
-The dispatcher is also silent about what it does not do. A card sitting in `Ready` without the label gate, with a leftover `Driver`, or owned by an assignee is filtered out inside the board adapter, so nobody can tell why it never starts. When nothing has started for an hour, the operator cannot tell a full set of slots from a failing base fetch, a network outage, or a dispatcher that is simply down.
+The dispatcher is also silent about what it does not do. A card sitting in `Ready` that is not delegated, with a leftover `Driver`, or owned by an assignee is filtered out inside the board adapter, so nobody can tell why it never starts. When nothing has started for an hour, the operator cannot tell a full set of slots from a failing base fetch, a network outage, or a dispatcher that is simply down.
 
 ## Solution
 
@@ -62,7 +62,7 @@ The home page is a control room: one panel per board with the dispatcher's liven
 
 29. As an operator, I want every card in a trigger state to carry a verdict (`running`, `waiting`, `ignored`), so that I can explain every card in `Ready`.
 30. As an operator, I want a waiting card to say why it waits (no free slot, base fetch failing), so that I know whether to wait or act.
-31. As an operator, I want an ignored card to name the condition it misses (no label gate, assignee present, `Driver` present, unwatched repository, sandbox target its harness does not support), so that I can fix the card instead of guessing.
+31. As an operator, I want an ignored card to name the condition it misses (not delegated, assignee present, `Driver` present, unwatched repository, sandbox target its harness does not support), so that I can fix the card instead of guessing.
 32. As an operator, I want ignored cards grouped by reason with a count and folded by default, so that the team's regular work in `Ready` does not drown the rest.
 33. As an operator, I want a card whose harness cannot run on its sandbox target to stay in `Ready` as ignored instead of being claimed and blocked, so that an impossible run never starts.
 34. As a Linear user, I want ignored cards reported too, so that both boards explain themselves the same way.
@@ -101,10 +101,10 @@ The home page is a control room: one panel per board with the dispatcher's liven
 
 ### Board contract
 
-- `listCards` no longer drops non-dispatchable cards silently. For trigger states it also returns the **ignored cards** with the condition they miss: no label gate, assignee present, `Driver` present, or unwatched repository. Claim states keep returning only label-gated cards, as today.
+- `listCards` no longer drops non-dispatchable cards silently. For trigger states it also returns the **ignored cards** with the condition they miss: not delegated, assignee present, `Driver` present, or unwatched repository. Claim states keep returning only delegated cards, as today.
 - The dispatcher adds the dispatcher-level verdicts: `running`, `waiting` (no free slot, base fetch failing), and the ignored reason "sandbox target not supported by the rule's harness". That last check moves before the claim: such a card is no longer claimed and then blocked.
 - The GitHub adapter already reads every item of the project each tick and computes the reasons client-side. The Linear adapter adds one query for trigger-state cards without the label.
-- The cancel message for a card that left its claim state names the state it moved to and, when the board reports it as ignored, the reason. To know where a card went, the dispatcher passes the ids of its running cards to `listCards` (`running`), and the board returns the ones that no longer qualify wherever they are (`departed`): moved to a state the dispatcher does not watch, or stripped of the label gate in their claim state (then the message names the missing label gate). A card the board no longer finds is said to have left the states the dispatcher watches.
+- The cancel message for a card that left its claim state names the state it moved to and, when the board reports it as ignored, the reason. To know where a card went, the dispatcher passes the ids of its running cards to `listCards` (`running`), and the board returns the ones that no longer qualify wherever they are (`departed`): moved to a state the dispatcher does not watch, or no longer delegated in their claim state (then the message says so). A card the board no longer finds is said to have left the states the dispatcher watches.
 
 ### Dispatcher records layout
 
