@@ -10,9 +10,9 @@ The card's parent carries `delegated` and `autopilot` too, so that a sub-card's 
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `Card` has `delegated`, `autopilot` and `target` and no `labels`; its parent has `delegated` and `autopilot`
-- [ ] The dispatcher reads no label name anywhere: the label gate, `AUTOPILOT_LABEL` and `CLOUD_LABEL` are part of the board's configuration, with the same defaults and environment variables as today
-- [ ] The GitHub and Linear adapters map the configured labels onto the card and its parent (stubbed GraphQL)
-- [ ] Every existing dispatcher, adapter, config and dashboard test passes unchanged in behaviour
+- [x] `Card` has `delegated`, `autopilot` and `target` and no `labels`; its parent has `delegated` and `autopilot`
+- [x] The dispatcher reads no label name anywhere: the label gate, `AUTOPILOT_LABEL` and `CLOUD_LABEL` are part of the board's configuration, with the same defaults and environment variables as today
+- [x] The GitHub and Linear adapters map the configured labels onto the card and its parent (stubbed GraphQL)
+- [x] Every existing dispatcher, adapter, config and dashboard test passes unchanged in behaviour

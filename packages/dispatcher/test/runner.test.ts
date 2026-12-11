@@ -21,7 +21,7 @@ const rule: Rule = {
   harness: "claude",
 };
 
-const card: Card = { id: "1" as CardId, key: "MEN-7" as CardKey, repository: "acme/menu" as Repository, title: "Do it", description: "", state: "Ready", labels: [], blockedBy: [], hasSubCards: false };
+const card: Card = { id: "1" as CardId, key: "MEN-7" as CardKey, repository: "acme/menu" as Repository, title: "Do it", description: "", state: "Ready", delegated: true, autopilot: false, target: "local", blockedBy: [], hasSubCards: false };
 /** The branch and base the dispatcher hands a standalone card's builder. */
 const job: AgentJob = { card, rule, target: "local", branch: "agent/men-7", base: "origin/main" };
 const scratch: string[] = [];
@@ -165,11 +165,11 @@ describe("SandcastleRunner", () => {
     });
   });
 
-  it("runs the rule's prompt whatever the card's labels", async () => {
-    for (const labels of [["spec"], ["task"], []]) {
+  it("runs the rule's prompt whatever the card's needs", async () => {
+    for (const needs of [{ autopilot: true }, { delegated: false }, {}]) {
       const wired = await harnessed();
 
-      await wired.runner.run({ ...job, card: { ...card, labels } }, new AbortController().signal);
+      await wired.runner.run({ ...job, card: { ...card, ...needs } }, new AbortController().signal);
 
       expect(wired.runOptions()).toMatchObject({ promptFile: "builder.md" });
     }

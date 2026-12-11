@@ -10,7 +10,7 @@ export type Rule = {
   claim: string;
   success: string;
   failure: string;
-  /** The role's prompt, the same for every card whatever its labels. */
+  /** The role's prompt, the same for every card whatever its needs. */
   promptFile: string;
   model: string;
   /** The harness the rule runs on, resolved from AGENT_HARNESS at load time. */
@@ -19,12 +19,6 @@ export type Rule = {
 
 export type DispatcherConfig = {
   rules: Rule[];
-  /** Only cards with this label are handled, so agents never pick up a team's regular work. */
-  label?: string;
-  /** Cards with this label run in the cloud sandbox instead of the local one. */
-  cloudLabel: string;
-  /** The label that lets a spec be claimed from `Ready` and lets the dispatcher chain it (`AUTOPILOT_LABEL`). */
-  autopilotLabel: string;
   maxConcurrent: number;
   /** The name of the board's done state: every state a blocker must reach before a card can start. */
   doneState: string;

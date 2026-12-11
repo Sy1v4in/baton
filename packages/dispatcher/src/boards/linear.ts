@@ -1,6 +1,7 @@
 import type { BoardId, CardKey, Repository } from "@baton/dispatcher-records";
 import type { Board, Card, CardId, CardListing, CardQuery, IgnoredCard } from "../board.ts";
 import { gitRunner, originRemote } from "../git.ts";
+import { cardNeeds, labelNames, needLabelsFromEnv, type NeedLabels, parentNeeds } from "./labels.ts";
 import type { BoardModule } from "./module.ts";
 
 const LINEAR_GRAPHQL_URL = "https://api.linear.app/graphql";
@@ -21,7 +22,7 @@ const LIST_ISSUES = `
         # A card's blockers are the blocks relations pointing at it: each gives its source issue with its state.
         inverseRelations(first: 50) { nodes { type issue { id identifier state { name } } } }
         # The spec a card belongs to, and whether it is one: parent and children give the structure.
-        parent { id identifier state { name } }
+        parent { id identifier state { name } labels { nodes { name } } }
         children(first: 50) { nodes { id } }
       }
       pageInfo { hasNextPage endCursor }
@@ -35,7 +36,7 @@ const READ_SUB_CARDS = `
         nodes {
           id identifier title description url state { name } labels { nodes { name } }
           inverseRelations(first: 50) { nodes { type issue { id identifier state { name } } } }
-          parent { id identifier state { name } }
+          parent { id identifier state { name } labels { nodes { name } } }
           children(first: 50) { nodes { id } }
         }
         pageInfo { hasNextPage endCursor }
@@ -62,7 +63,7 @@ type IssueNode = {
   state: { name: string };
   labels: { nodes: { name: string }[] };
   inverseRelations: { nodes: { type: string; issue: { id: string; identifier: string; state: { name: string } } }[] };
-  parent: { id: string; identifier: string; state: { name: string } } | null;
+  parent: { id: string; identifier: string; state: { name: string }; labels: { nodes: { name: string }[] } } | null;
   children: { nodes: { id: string }[] };
 };
 
@@ -72,6 +73,8 @@ export type LinearBoardOptions = {
   teamKey: string;
   /** The `owner/repo` every card of the team lands in: Linear issues carry no repository of their own. */
   repository: Repository;
+  /** The labels the team's issues express their needs with. */
+  labels: NeedLabels;
   fetch?: typeof fetch;
 };
 
@@ -80,6 +83,7 @@ export class LinearBoard implements Board {
   private readonly apiKey: string;
   private readonly teamKey: string;
   private readonly repository: Repository;
+  private readonly labels: NeedLabels;
   private readonly fetch: typeof fetch;
   private stateIds?: Promise<Map<string, string>>;
 
@@ -87,6 +91,7 @@ export class LinearBoard implements Board {
     this.apiKey = options.apiKey;
     this.teamKey = options.teamKey;
     this.repository = options.repository;
+    this.labels = options.labels;
     this.fetch = options.fetch ?? globalThis.fetch;
   }
 
@@ -100,22 +105,21 @@ export class LinearBoard implements Board {
    * come back as ignored instead of being filtered out by the API. A running card those queries miss is looked up
    * by id, so the dispatcher can say where it went.
    */
-  async listCards({ triggerStates, claimStates, label, running = [] }: CardQuery): Promise<CardListing> {
-    const { cards, ignored } = await this.watchedCards(triggerStates, claimStates, label);
+  async listCards({ triggerStates, claimStates, running = [] }: CardQuery): Promise<CardListing> {
+    const { cards, ignored } = await this.watchedCards(triggerStates, claimStates);
     const listed = new Set([...cards, ...ignored].map((card) => card.id));
     const missing = running.filter((id) => !listed.has(id));
     const departed = missing.length > 0 ? await this.issues({ id: { in: missing } }) : [];
     return { cards, ignored, departed };
   }
 
-  private async watchedCards(triggerStates: string[], claimStates: string[], label: string | undefined): Promise<Omit<CardListing, "departed">> {
-    if (label === undefined) return { cards: await this.issuesIn([...triggerStates, ...claimStates]), ignored: [] };
-    const claimed = claimStates.length > 0 ? await this.issuesIn(claimStates, label) : [];
+  private async watchedCards(triggerStates: string[], claimStates: string[]): Promise<Omit<CardListing, "departed">> {
+    const { gate } = this.labels;
+    if (gate === undefined) return { cards: await this.issuesIn([...triggerStates, ...claimStates]), ignored: [] };
+    const claimed = claimStates.length > 0 ? await this.issuesIn(claimStates, gate) : [];
     const triggered = triggerStates.length > 0 ? await this.issuesIn(triggerStates) : [];
-    const ignored: IgnoredCard[] = triggered
-      .filter((card) => !card.labels.includes(label))
-      .map((card) => ({ ...card, reason: "no label gate" }));
-    return { cards: [...claimed, ...triggered.filter((card) => card.labels.includes(label))], ignored };
+    const ignored: IgnoredCard[] = triggered.filter((card) => !card.delegated).map((card) => ({ ...card, reason: "no label gate" }));
+    return { cards: [...claimed, ...triggered.filter((card) => card.delegated)], ignored };
   }
 
   /** The team's cards in `states`, carrying `label` when it is given. */
@@ -133,7 +137,7 @@ export class LinearBoard implements Board {
     do {
       const data: { issues: { nodes: IssueNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } } =
         await this.request(LIST_ISSUES, { filter: teamFilter, first: PAGE_SIZE, after });
-      cards.push(...data.issues.nodes.map((issue) => toCard(issue, this.repository)));
+      cards.push(...data.issues.nodes.map((issue) => toCard(issue, this.repository, this.labels)));
       after = data.issues.pageInfo.hasNextPage ? data.issues.pageInfo.endCursor : null;
     } while (after !== null);
     return cards;
@@ -152,7 +156,7 @@ export class LinearBoard implements Board {
     if (!data.commentCreate.success) throw new Error(`Linear refused the comment on ${cardId}`);
   }
 
-  /** A spec's sub-cards, in every state, whatever their labels: its children, following every page. */
+  /** A spec's sub-cards, in every state, delegated or not: its children, following every page. */
   async subCards(cardId: CardId): Promise<Card[]> {
     const nodes: IssueNode[] = [];
     let after: string | null = null;
@@ -162,7 +166,7 @@ export class LinearBoard implements Board {
       nodes.push(...data.issue.children.nodes);
       after = data.issue.children.pageInfo.hasNextPage ? data.issue.children.pageInfo.endCursor : null;
     } while (after !== null);
-    return nodes.map((issue) => toCard(issue, this.repository));
+    return nodes.map((issue) => toCard(issue, this.repository, this.labels));
   }
 
   private stateIdsByName(): Promise<Map<string, string>> {
@@ -192,25 +196,31 @@ export class LinearBoard implements Board {
   }
 }
 
-function toCard(issue: IssueNode, repository: Repository): Card {
+/** Maps one issue onto a card: what its labels, and its parent's, say they need. */
+function toCard(issue: IssueNode, repository: Repository, labels: NeedLabels): Card {
   return {
     id: issue.id as CardId,
     key: issue.identifier as CardKey,
     title: issue.title,
     description: issue.description ?? "",
     state: issue.state.name,
-    labels: issue.labels.nodes.map((label) => label.name),
+    ...cardNeeds(labelNames(issue.labels), labels),
     url: issue.url,
     repository,
     // The cards that must be Done before this one can start: blocks relations whose target is this issue.
     blockedBy: issue.inverseRelations.nodes
       .filter((relation) => relation.type === "blocks")
       .map((relation) => ({ key: relation.issue.identifier as CardKey, state: relation.issue.state.name })),
-    // The spec a card belongs to, when it is a sub-card, with its key and current state.
+    // The spec a card belongs to, when it is a sub-card, with its key, current state and needs.
     parent: issue.parent
-      ? { id: issue.parent.id as CardId, key: issue.parent.identifier as CardKey, state: issue.parent.state.name }
+      ? {
+          id: issue.parent.id as CardId,
+          key: issue.parent.identifier as CardKey,
+          state: issue.parent.state.name,
+          ...parentNeeds(labelNames(issue.parent.labels), labels),
+        }
       : undefined,
-    // A card that has children is a spec, whatever its labels.
+    // A card that has children is a spec, whatever its needs.
     hasSubCards: issue.children.nodes.length > 0,
   };
 }
@@ -225,16 +235,18 @@ export const linear: BoardModule = {
   fromEnv(env) {
     const apiKey = env.LINEAR_API_KEY as string;
     const teamKey = env.LINEAR_TEAM_KEY ?? "MEN";
+    const labels = needLabelsFromEnv(env, "agent");
     return {
       id: `linear:${teamKey}` as BoardId,
       description: `Linear team ${teamKey}`,
-      defaults: { claim: "In Progress", success: "In Review", label: "agent", done: "Done", backlog: "Backlog" },
+      defaults: { claim: "In Progress", success: "In Review", done: "Done", backlog: "Backlog" },
+      labels,
       // Linear links a pull request to the issue whose identifier follows a magic word such as "Part of".
       cardReference: (card) => card.key,
       async open(repoPath) {
         const origin = await originRemote(gitRunner(repoPath));
         const repository = `${origin.owner}/${origin.repo}` as Repository;
-        return { board: new LinearBoard({ apiKey, teamKey, repository }), repository };
+        return { board: new LinearBoard({ apiKey, teamKey, repository, labels }), repository };
       },
     };
   },

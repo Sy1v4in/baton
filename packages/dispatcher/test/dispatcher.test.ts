@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { type BoardId, type CardKey, type Repository, RecordsReader, RecordsWriter } from "@baton/dispatcher-records";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Card, CardId, CardListing, CardQuery } from "../src/board.ts";
-import { InMemoryBoard } from "../src/boards/memory.ts";
+import type { NeedLabels } from "../src/boards/labels.ts";
+import { InMemoryBoard, type StoredCard } from "../src/boards/memory.ts";
 import type { BaseRef } from "../src/base.ts";
 import {
   type AgentJob,
@@ -46,7 +47,10 @@ const reviewer: Rule = {
 
 const silent = { info() {}, warn() {}, error() {} };
 
-function card(id: string, overrides: Partial<Card> = {}): Card {
+/** The labels the in-memory board reads its cards' needs from. */
+const LABELS: NeedLabels = { gate: "agent", autopilot: "autopilot", cloud: "agent:cloud" };
+
+function card(id: string, overrides: Partial<StoredCard> = {}): StoredCard {
   return { id: cardId(id), key: `MEN-${id}` as CardKey, title: `Card ${id}`, description: "", state: "Ready", labels: ["agent"], repository: "acme/menu" as Repository, blockedBy: [], hasSubCards: false, ...overrides };
 }
 
@@ -56,7 +60,7 @@ function cardId(id: string): CardId {
 }
 
 function config(overrides: Partial<DispatcherConfig> = {}): DispatcherConfig {
-  return { rules: [builder], label: "agent", cloudLabel: "agent:cloud", autopilotLabel: "autopilot", maxConcurrent: 2, doneState: "Done", backlogState: "Backlog", ...overrides };
+  return { rules: [builder], maxConcurrent: 2, doneState: "Done", backlogState: "Backlog", ...overrides };
 }
 
 function outcome(status: AgentOutcome["status"], summary = "Did the work."): AgentOutcome {
@@ -219,8 +223,8 @@ type SetupOptions<B extends InMemoryBoard> = {
   log?: Logger;
 };
 
-function setup<B extends InMemoryBoard = InMemoryBoard>(cards: Card[], dispatcherConfig = config(), options: SetupOptions<B> = {}) {
-  const board = options.board ?? (new InMemoryBoard(STATES, cards) as B);
+function setup<B extends InMemoryBoard = InMemoryBoard>(cards: StoredCard[], dispatcherConfig = config(), options: SetupOptions<B> = {}) {
+  const board = options.board ?? (new InMemoryBoard(STATES, LABELS, cards) as B);
   const base = new FakeBase();
   const runner = new ControlledRunner(base);
   const dir = options.records ?? recordsDir();
@@ -388,7 +392,7 @@ describe("Dispatcher", () => {
 
     expect(runner.runFor("1").signal.aborted).toBe(true);
     expect(board.card(cardId("1")).state).toBe("In Progress");
-    expect(board.comments.at(-1)?.markdown).toBe('Agent stopped: card in "In Progress" no longer carries the label gate "agent".');
+    expect(board.comments.at(-1)?.markdown).toBe('Agent stopped: card in "In Progress" no longer carries the label gate.');
   });
 
   it("says plainly the card left the dispatcher's states when the board can no longer find it", async () => {
@@ -397,7 +401,7 @@ describe("Dispatcher", () => {
         return { ...(await super.listCards(query)), departed: [] };
       }
     }
-    const { board, dispatcher } = setup([], config(), { board: new ForgetfulBoard(STATES, [card("1")]) });
+    const { board, dispatcher } = setup([], config(), { board: new ForgetfulBoard(STATES, LABELS, [card("1")]) });
     await dispatcher.tick();
 
     await board.moveCard(cardId("1"), "Done");
@@ -408,7 +412,7 @@ describe("Dispatcher", () => {
   });
 
   it("names the watched state a running card was moved to, and why the board ignores it there", async () => {
-    const { board, runner, dispatcher } = setup([], config(), { board: new OwnershipBoard(STATES, [card("1")]) });
+    const { board, runner, dispatcher } = setup([], config(), { board: new OwnershipBoard(STATES, LABELS, [card("1")]) });
     await dispatcher.tick();
 
     // The human moved the card back without clearing its Driver: the board now ignores it.
@@ -467,7 +471,7 @@ describe("Dispatcher", () => {
 
   it("leaves a card whose harness cannot run on its sandbox target in its trigger state, never claiming it", async () => {
     const { board, runner, dispatcher } = setup([], config(), {
-      board: new ClaimBoard(STATES, [card("1", { labels: ["agent", "agent:cloud"] }), card("2")]),
+      board: new ClaimBoard(STATES, LABELS, [card("1", { labels: ["agent", "agent:cloud"] }), card("2")]),
     });
     runner.targets = ["local"];
 
@@ -521,7 +525,7 @@ describe("Dispatcher", () => {
   });
 
   it("writes ownership markers through the board's claim step when it has one", async () => {
-    const { board, dispatcher } = setup([], config(), { board: new ClaimBoard(STATES, [card("1")]) });
+    const { board, dispatcher } = setup([], config(), { board: new ClaimBoard(STATES, LABELS, [card("1")]) });
 
     await dispatcher.tick();
 
@@ -567,7 +571,7 @@ describe("Dispatcher", () => {
         return super.moveCard(cardId, state);
       }
     }
-    const { board, runner, dispatcher } = setup([], config(), { board: new FlakyBoard(STATES, [card("1"), card("2")]) });
+    const { board, runner, dispatcher } = setup([], config(), { board: new FlakyBoard(STATES, LABELS, [card("1"), card("2")]) });
 
     await dispatcher.tick();
 
@@ -607,7 +611,7 @@ describe("Spec structure", () => {
 
   it("claims a spec without writing ownership markers", async () => {
     const { board, runner, dispatcher } = setup([], config(), {
-      board: new ClaimBoard(STATES, [card("1", { hasSubCards: true, labels: ["agent", "autopilot"] })]),
+      board: new ClaimBoard(STATES, LABELS, [card("1", { hasSubCards: true, labels: ["agent", "autopilot"] })]),
       ...publishing(),
     });
 
@@ -629,7 +633,7 @@ describe("Spec structure", () => {
     const { board, runner, dispatcher } = setup(
       [],
       config(),
-      { board: new SpecBoard(STATES, [card("1", { state: "In Progress", hasSubCards: true })]) },
+      { board: new SpecBoard(STATES, LABELS, [card("1", { state: "In Progress", hasSubCards: true })]) },
     );
 
     await dispatcher.tick();
@@ -1069,7 +1073,7 @@ describe("Dispatcher records", () => {
     }
     const warnings: string[] = [];
     const { board, runner, reader, dispatcher } = setup([], config(), {
-      board: new RefusesFirstComment(STATES, [card("1")]),
+      board: new RefusesFirstComment(STATES, LABELS, [card("1")]),
       log: { ...silent, warn: (message: string) => warnings.push(message) },
     });
 
@@ -1088,7 +1092,7 @@ describe("Dispatcher records", () => {
         throw new Error("rate limited");
       }
     }
-    const { runner, reader, dispatcher } = setup([], config(), { board: new ReadOnlyAfterClaim(STATES, [card("1")]) });
+    const { runner, reader, dispatcher } = setup([], config(), { board: new ReadOnlyAfterClaim(STATES, LABELS, [card("1")]) });
     await dispatcher.tick();
 
     runner.runFor("1").finish(outcome("blocked", "Stuck."));
@@ -1132,7 +1136,7 @@ describe("Dispatcher status", () => {
 
   it("gives every trigger-state card it leaves alone the reason it is ignored, the board's and its own", async () => {
     const { board, runner, reader, dispatcher } = setup([], config(), {
-      board: new OwnershipBoard(STATES, [
+      board: new OwnershipBoard(STATES, LABELS, [
         card("1"),
         card("2", { labels: [] }),
         card("3", { labels: ["agent", "agent:cloud"] }),
@@ -1169,7 +1173,7 @@ describe("Dispatcher status", () => {
         return super.moveCard(cardId, state);
       }
     }
-    const board = new RefusingBoard(STATES, [card("1")]);
+    const board = new RefusingBoard(STATES, LABELS, [card("1")]);
     const { reader, dispatcher } = setup([], config(), { board });
 
     await dispatcher.tick();
@@ -1191,7 +1195,7 @@ describe("Dispatcher status", () => {
   });
 
   it("does not report a running card as ignored while its agent is being stopped", async () => {
-    const { board, reader, dispatcher } = setup([], config(), { board: new OwnershipBoard(STATES, [card("1")]) });
+    const { board, reader, dispatcher } = setup([], config(), { board: new OwnershipBoard(STATES, LABELS, [card("1")]) });
     await dispatcher.tick();
 
     await board.moveCard(cardId("1"), "Ready");
@@ -1232,7 +1236,7 @@ describe("Dispatcher status", () => {
         return super.listCards(query);
       }
     }
-    const board = new FlakyBoard(STATES, [card("1")]);
+    const board = new FlakyBoard(STATES, LABELS, [card("1")]);
     const { reader, dispatcher } = setup([], config(), { board });
     await dispatcher.tick();
     board.failure = new Error("fetch failed");
@@ -1336,7 +1340,7 @@ describe("Board guard", () => {
 
 describe("Startup sweep", () => {
   /** A previous dispatcher process on the board that started the agents of `cards` and died with them running. */
-  async function diedRunning(dir: string, cards: Card[]) {
+  async function diedRunning(dir: string, cards: StoredCard[]) {
     const previous = setup(cards, config({ maxConcurrent: cards.length }), { records: dir });
     await previous.dispatcher.tick();
     return previous;
@@ -1432,11 +1436,11 @@ function publishing() {
 }
 
 /** Spec MEN-9 in `state`, and its sub-cards as given. */
-function specWith(state: string, ...subCards: Card[]): Card[] {
+function specWith(state: string, ...subCards: StoredCard[]): StoredCard[] {
   return [card("9", { state, hasSubCards: true }), ...subCards];
 }
 
-function subCard(id: string, overrides: Partial<Card> = {}): Card {
+function subCard(id: string, overrides: Partial<StoredCard> = {}): StoredCard {
   return card(id, { parent: { id: cardId("9"), key: "MEN-9" as CardKey, state: "Backlog" }, ...overrides });
 }
 
@@ -1444,7 +1448,7 @@ describe("Sub-card on its spec's integration branch", () => {
   it("moves the spec to its claim state when a sub-card is claimed, without ownership markers", async () => {
     const { publisher, integration } = publishing();
     const { board, runner, dispatcher } = setup([], config(), {
-      board: new ClaimBoard(STATES, specWith("Backlog", subCard("1"))),
+      board: new ClaimBoard(STATES, LABELS, specWith("Backlog", subCard("1"))),
       publisher,
       integration,
     });
@@ -1724,7 +1728,7 @@ describe("Sub-card on its spec's integration branch", () => {
 });
 
 /** A finished spec, waiting in its claim state with every sub-card done, and the closing setup it needs. */
-function finishedSpec(...subCards: Card[]): Card[] {
+function finishedSpec(...subCards: StoredCard[]): StoredCard[] {
   return specWith("In Progress", ...subCards);
 }
 
@@ -1745,12 +1749,12 @@ async function reviewed(runner: ControlledRunner, index = 0): Promise<Controlled
 }
 
 /** Spec MEN-9 in its claim state with `labels` (the label gate and `autopilot` by default), and its sub-cards as given. */
-function autopilotSpec(subCards: Card[], labels = ["agent", "autopilot"]): Card[] {
+function autopilotSpec(subCards: StoredCard[], labels = ["agent", "autopilot"]): StoredCard[] {
   return [card("9", { state: "In Progress", hasSubCards: true, labels }), ...subCards];
 }
 
 /** A sub-card of the spec in its claim state, waiting in the backlog state unless told otherwise. */
-function backlogSubCard(id: string, overrides: Partial<Card> = {}): Card {
+function backlogSubCard(id: string, overrides: Partial<StoredCard> = {}): StoredCard {
   return subCard(id, { state: "Backlog", parent: { id: cardId("9"), key: "MEN-9" as CardKey, state: "In Progress" }, ...overrides });
 }
 
@@ -1874,13 +1878,13 @@ describe("Autopilot", () => {
     expect(board.card(cardId("1")).state).toBe("Ready");
   });
 
-  it("promotes on the label named by the configuration", async () => {
+  it("promotes on the label named by the board's configuration", async () => {
     const { publisher, integration } = publishing();
-    const { board, dispatcher } = setup(
-      autopilotSpec([backlogSubCard("1")], ["agent", "chain"]),
-      config({ autopilotLabel: "chain" }),
-      { publisher, integration },
-    );
+    const { board, dispatcher } = setup([], config(), {
+      board: new InMemoryBoard(STATES, { ...LABELS, autopilot: "chain" }, autopilotSpec([backlogSubCard("1")], ["agent", "chain"])),
+      publisher,
+      integration,
+    });
 
     await dispatcher.tick();
 
@@ -2226,7 +2230,7 @@ describe("Stopping a spec", () => {
     expect(runner.runFor("1").signal.aborted).toBe(true);
     expect(board.comments.at(-1)).toMatchObject({
       cardId: "1",
-      markdown: 'Agent stopped: spec `MEN-9` in "In Progress" no longer carries the label gate "agent".',
+      markdown: 'Agent stopped: spec `MEN-9` in "In Progress" no longer carries the label gate.',
     });
     await dispatcher.tick();
     expect(board.card(cardId("1")).state).toBe("Blocked");
@@ -2301,7 +2305,7 @@ describe("Stopping a spec", () => {
     expect(runner.runFor("9").signal.aborted).toBe(true);
     expect(board.comments.at(-1)).toMatchObject({
       cardId: "9",
-      markdown: 'Agent stopped: spec `MEN-9` in "In Progress" no longer carries the label gate "agent".',
+      markdown: 'Agent stopped: spec `MEN-9` in "In Progress" no longer carries the label gate.',
     });
   });
 
