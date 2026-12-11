@@ -401,6 +401,55 @@ describe("GitHubBoard", () => {
     expect(calls.some((call) => call.query.includes("ReadCard"))).toBe(true);
   });
 
+  it("moves a card the listing did not watch, a spec in Backlog claimed through one of its sub-cards", async () => {
+    const ok = { data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: "item-1" } } } };
+    const { board, calls } = fakeGitHub({
+      ProjectFields: [projectFields],
+      ListItems: [
+        itemsPage([
+          issueItem({ number: 3, status: "Ready", parent: { id: "issue-1", number: 1 } }),
+          issueItem({ number: 1, status: "Backlog", subIssues: [{ id: "issue-3", number: 3 }] }),
+        ]),
+      ],
+      UpdateItem: [ok],
+    });
+    await board.listCards({ triggerStates: ["Ready"], claimStates: ["In progress"], label: "ready-for-agent" });
+
+    await board.moveCard(cardId("issue-1"), "In progress");
+
+    const move = calls.find((call) => call.query.includes("UpdateItem"));
+    expect(move?.variables).toMatchObject({ itemId: "item-1", optionId: "47fc9ee4" });
+  });
+
+  it("moves a sub-card its spec's sub-cards read reported, a Backlog sub-card autopilot promotes", async () => {
+    const ok = { data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: "item-4" } } } };
+    const subIssue = {
+      id: "issue-4",
+      number: 4,
+      title: "Build the other thing",
+      body: "Details",
+      url: "https://github.com/Sy1v4in/psst/issues/4",
+      labels: { nodes: [{ name: "ready-for-agent" }] },
+      assignees: { nodes: [] },
+      repository: { nameWithOwner: "Sy1v4in/psst" },
+      blockedBy: { nodes: [] },
+      parent: { id: "issue-1", number: 1 },
+      subIssues: { nodes: [] },
+    };
+    const { board, calls } = fakeGitHub({
+      ProjectFields: [projectFields],
+      ListItems: [itemsPage([issueItem({ number: 1, status: "In progress" }), issueItem({ number: 4, status: "Backlog" })])],
+      SubCards: [{ data: { node: { subIssues: { nodes: [subIssue], pageInfo: { hasNextPage: false, endCursor: null } } } } }],
+      UpdateItem: [ok],
+    });
+
+    const [sub] = await board.subCards(cardId("issue-1"));
+    await board.moveCard(sub!.id, "Ready");
+
+    const move = calls.find((call) => call.query.includes("UpdateItem"));
+    expect(move?.variables).toMatchObject({ itemId: "item-4", optionId: "61e4505c" });
+  });
+
   it("returns a spec's sub-issues in every state as its sub-cards, whatever their labels", async () => {
     const { board, calls } = fakeGitHub({
       ProjectFields: [projectFields],
