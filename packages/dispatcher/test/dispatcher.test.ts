@@ -2319,6 +2319,22 @@ describe("Closing a finished spec", () => {
     expect(publisher.calls).toHaveLength(1);
   });
 
+  it("stops a closing integrator restarted after a rejected lease when the spec leaves its claim state", async () => {
+    const { publisher, integration } = publishing();
+    integration.closings = [{ status: "lease-rejected" }];
+    const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
+    await dispatcher.tick();
+    (await reviewed(runner)).finish(outcome("done"));
+    const restarted = await nextRunFor(runner, "9", 2);
+
+    await board.moveCard(cardId("9"), "Backlog");
+    await dispatcher.tick();
+    await dispatcher.idle();
+
+    expect(restarted.signal.aborted).toBe(true);
+    expect(board.card(cardId("9")).state).toBe("Backlog");
+  });
+
   it("moves the spec to Blocked when the closing integrator crashes", async () => {
     const { publisher, integration } = publishing();
     const { board, runner, dispatcher } = setup(finishedSpec(subCard("1", { state: "Done" })), config(), { publisher, integration });
