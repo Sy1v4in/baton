@@ -65,6 +65,9 @@ describe("GET /api/boards", () => {
           ignored("MEN-5", "sandbox target not supported by the rule's harness"),
           ignored("MEN-6", "no label gate"),
           ignored("MEN-7", "open blocker"),
+          ignored("MEN-8", "nested spec"),
+          ignored("MEN-9", "spec without autopilot"),
+          ignored("MEN-10", "publishing disabled"),
         ],
       }),
     );
@@ -73,13 +76,16 @@ describe("GET /api/boards", () => {
 
     expect(board.ignored).toEqual([
       { reason: "Driver present", count: 1, cards: [ignored("MEN-3", "Driver present")] },
+      { reason: "nested spec", count: 1, cards: [ignored("MEN-8", "nested spec")] },
       { reason: "no label gate", count: 3, cards: [ignored("MEN-2", "no label gate"), ignored("MEN-4", "no label gate"), ignored("MEN-6", "no label gate")] },
       { reason: "open blocker", count: 1, cards: [ignored("MEN-7", "open blocker")] },
+      { reason: "publishing disabled", count: 1, cards: [ignored("MEN-10", "publishing disabled")] },
       {
         reason: "sandbox target not supported by the rule's harness",
         count: 1,
         cards: [ignored("MEN-5", "sandbox target not supported by the rule's harness")],
       },
+      { reason: "spec without autopilot", count: 1, cards: [ignored("MEN-9", "spec without autopilot")] },
     ]);
     expect(board.waiting.map((card: { cardKey: string }) => card.cardKey)).toEqual(["MEN-1"]);
   });

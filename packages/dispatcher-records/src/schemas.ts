@@ -111,6 +111,9 @@ const ignoredReasonSchema = z.enum([
   "assignee present",
   "sandbox target not supported by the rule's harness",
   "open blocker",
+  "nested spec",
+  "spec without autopilot",
+  "publishing disabled",
 ]);
 export type IgnoredReason = z.infer<typeof ignoredReasonSchema>;
 

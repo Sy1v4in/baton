@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 function card(key: string): Card {
-  return { id: `card-${key}` as CardId, key: key as CardKey, repository: "acme/menu" as Repository, title: "", description: "", state: "Ready", labels: [], blockedBy: [] };
+  return { id: `card-${key}` as CardId, key: key as CardKey, repository: "acme/menu" as Repository, title: "", description: "", state: "Ready", labels: [], blockedBy: [], hasSubCards: false };
 }
 
 /** Test ids are plain strings; branded where a card id is expected. */

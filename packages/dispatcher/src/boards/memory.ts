@@ -42,6 +42,17 @@ export class InMemoryBoard implements Board {
     return listing;
   }
 
+  /** A spec's sub-cards: the stored cards that name it as their parent. */
+  async subCards(cardId: CardId): Promise<Card[]> {
+    return [...this.cards.values()]
+      .filter((card) => card.parent?.id === cardId)
+      .map((card) => ({ ...card, labels: [...card.labels] }));
+  }
+
+  async readCard(cardId: CardId): Promise<Card> {
+    return this.card(cardId);
+  }
+
   async moveCard(cardId: CardId, state: string): Promise<void> {
     this.assertState(state);
     const card = this.cards.get(cardId);
