@@ -26,14 +26,15 @@ function fakeLinear(answers: Record<string, unknown[]>) {
 
 const states = { data: { workflowStates: { nodes: [{ id: "s-ready", name: "Ready" }, { id: "s-progress", name: "In Progress" }] } } };
 
-type IssueSpec = string | { identifier: string; state?: string; labels?: string[] };
+type IssueSpec = string | { identifier: string; state?: string; labels?: string[]; blockedBy?: { identifier: string; state: string }[] };
 
 function issuesPage(issues: IssueSpec[], hasNextPage: boolean, endCursor: string | null = null) {
   return {
     data: {
       issues: {
         nodes: issues.map((spec) => {
-          const { identifier, state = "Ready", labels = ["agent"] } = typeof spec === "string" ? { identifier: spec } : spec;
+          const { identifier, state = "Ready", labels = ["agent"], blockedBy = [] } =
+            typeof spec === "string" ? { identifier: spec } : spec;
           return {
             id: `id-${identifier}`,
             identifier,
@@ -42,6 +43,14 @@ function issuesPage(issues: IssueSpec[], hasNextPage: boolean, endCursor: string
             url: `https://linear.app/x/${identifier}`,
             state: { name: state },
             labels: { nodes: labels.map((name) => ({ name })) },
+            // A card's blockers are the blocks relations pointing at it: the payload mirrors Linear's
+            // inverseRelations connection, whose nodes name their source issue and relation type.
+            inverseRelations: {
+              nodes: blockedBy.map((blocker) => ({
+                type: "blocks",
+                issue: { id: `id-${blocker.identifier}`, identifier: blocker.identifier, state: { name: blocker.state } },
+              })),
+            },
           };
         }),
         pageInfo: { hasNextPage, endCursor },
@@ -51,6 +60,33 @@ function issuesPage(issues: IssueSpec[], hasNextPage: boolean, endCursor: string
 }
 
 describe("LinearBoard", () => {
+  it("reports a card's blockers from the blocks relations pointing at it, with each blocker's state", async () => {
+    const { board } = fakeLinear({
+      ListIssues: [
+        issuesPage(
+          [
+            // MEN-1 is blocked by MEN-2 (ready) and MEN-3 (done); MEN-2 has no blockers of its own.
+            {
+              identifier: "MEN-1",
+              state: "Ready",
+              blockedBy: [{ identifier: "MEN-2", state: "Ready" }, { identifier: "MEN-3", state: "Done" }],
+            },
+            { identifier: "MEN-2", state: "Ready" },
+          ],
+          false,
+        ),
+      ],
+    });
+
+    const { cards } = await board.listCards({ triggerStates: ["Ready"], claimStates: [], label: "agent" });
+
+    expect(cards.find((card) => card.key === "MEN-1")?.blockedBy).toEqual([
+      { key: "MEN-2", state: "Ready" },
+      { key: "MEN-3", state: "Done" },
+    ]);
+    expect(cards.find((card) => card.key === "MEN-2")?.blockedBy).toEqual([]);
+  });
+
   it("queries the claim states by label and the trigger states whole, following every page", async () => {
     const { board, calls } = fakeLinear({
       ListIssues: [

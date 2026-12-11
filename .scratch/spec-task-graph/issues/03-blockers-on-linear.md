@@ -4,9 +4,11 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The Linear adapter maps a card's blocking issues, with their state, onto the card (stubbed GraphQL)
-- [ ] A Linear card with an open blocker is ignored with `open blocker`, and is claimed once its blockers are done
-- [ ] The Linear board's done state is part of its defaults and validated at startup
-- [ ] The GraphQL fields used were checked against the real team
+- [x] The Linear adapter maps a card's blocking issues, with their state, onto the card (stubbed GraphQL)
+- [x] A Linear card with an open blocker is ignored with `open blocker`, and is claimed once its blockers are done
+- [x] The Linear board's done state is part of its defaults and validated at startup
+- [x] The GraphQL fields used were checked against the real team
+
+**Landed:** the Linear adapter reads each card's incoming `blocks` relations (its `inverseRelations`) and maps every `blocks`-typed relation's source issue, with its state, onto the card as `blockedBy`. The dispatcher's board-agnostic `open blocker` rule (ticket 02) then keeps a trigger-state card with any blocker not in the done state as an ignored card, claiming it on the first tick after its last blocker reaches `Done` — its MEN tests already cover Linear-shaped cards. The MEN defaults name `Done` as the done state (now asserted in the config tests) and `validateConfig` refuses a board without it. The GraphQL fields (`inverseRelations`, `IssueRelation.type`, `Issue.state`) were checked against the real MEN team, where MEN-484 blocks MEN-485/486/487 and MEN-485 is blocked by MEN-484, readable in both directions, and against the live API schema (introspection). Verified with `npm run typecheck` and `npm test` (all green).

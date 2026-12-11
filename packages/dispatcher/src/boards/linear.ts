@@ -16,7 +16,11 @@ const WORKFLOW_STATES = `
 const LIST_ISSUES = `
   query ListIssues($filter: IssueFilter!, $first: Int!, $after: String) {
     issues(filter: $filter, first: $first, after: $after) {
-      nodes { id identifier title description url state { name } labels { nodes { name } } }
+      nodes {
+        id identifier title description url state { name } labels { nodes { name } }
+        # A card's blockers are the blocks relations pointing at it: each gives its source issue with its state.
+        inverseRelations(first: 50) { nodes { type issue { id identifier state { name } } } }
+      }
       pageInfo { hasNextPage endCursor }
     }
   }`;
@@ -39,6 +43,7 @@ type IssueNode = {
   url: string;
   state: { name: string };
   labels: { nodes: { name: string }[] };
+  inverseRelations: { nodes: { type: string; issue: { id: string; identifier: string; state: { name: string } } }[] };
 };
 
 export type LinearBoardOptions = {
@@ -164,8 +169,10 @@ function toCard(issue: IssueNode, repository: Repository): Card {
     labels: issue.labels.nodes.map((label) => label.name),
     url: issue.url,
     repository,
-    // Linear blockers arrive in a later ticket; every card reports none until then.
-    blockedBy: [],
+    // The cards that must be Done before this one can start: blocks relations whose target is this issue.
+    blockedBy: issue.inverseRelations.nodes
+      .filter((relation) => relation.type === "blocks")
+      .map((relation) => ({ key: relation.issue.identifier as CardKey, state: relation.issue.state.name })),
   };
 }
 
