@@ -7,3 +7,5 @@ This replaces the `HARNESSES` descriptor table of the harness-seam RFC. The tabl
 Rejected: a generic "config seeds" seam shared across harnesses. Only pi needs seeds today, so such a seam would have one adapter, which makes it hypothetical. A harness that needs config files writes them in its own `prepare`; the copy and write helpers it shares with the others stay in `packages/dispatcher/src/harnesses/staging.ts`. If a second harness ever consumes the same LiteLLM wiring, `pi/litellm.ts` moves up a level then.
 
 Trade-off accepted: a harness's settings are parsed only when a rule runs on it, so an invalid `AGENT_THINKING` no longer fails startup on a claude-only deployment.
+
+Amended by [ADR 0010](0010-sandcastle-stays-behind-the-runner.md): `prepare` returns the agent's launch as a value, in one phase, instead of a function building a Sandcastle provider; only the Sandcastle adapter maps it.
