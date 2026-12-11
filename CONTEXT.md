@@ -25,7 +25,7 @@ What lets the dispatcher chain a delegated spec's sub-cards, marked by a label o
 _Avoid_: auto mode, chaining mode.
 
 **Integrator**:
-The agent role that lands a branch on a base and keeps it green: it resolves conflicts, builds and runs the checks. It integrates a sub-card only when the rebase onto its integration branch conflicts, and always closes a spec, after its reviewer, by rebasing its integration branch onto the base branch: it is the last to touch the branch before the pull request.
+The agent role that lands a branch on a base and keeps it green: it resolves conflicts, builds and runs the checks. It integrates a sub-card only when the rebase onto its integration branch conflicts, and closes a spec whose integration branch still holds undelivered work, after its reviewer, by rebasing that branch onto the base branch: it is the last to touch the branch before the pull request.
 _Avoid_: merger, PR agent.
 
 **Blocker**:
@@ -33,14 +33,14 @@ A card that must be `Done` before another card can start, linked by the board's 
 _Avoid_: dependency, prerequisite.
 
 **Integration branch**:
-The linear branch, kept on the repository's remote, that a spec's sub-cards are built from and rebased onto, without review, until the whole spec goes up as one pull request. People may push to it too; their work is kept.
+The linear branch, kept on the repository's remote, that a spec's sub-cards are built from and rebased onto, without review, until the whole spec goes up as one pull request. People may push to it too; their work is kept. Once every sub-card is `Done`, the spec goes up as that pull request only while the branch holds commits the base branch does not; with nothing left to deliver, the spec moves straight to `Done`.
 _Avoid_: feature branch, spec branch.
 
 **Integrated**:
 A sub-card claimed under its spec's autopilot whose work is rebased onto its spec's integration branch. Integration moves it to `Done`, which is what unblocks the sub-cards it blocks.
 
 **State**:
-The column a card sits in (`Backlog`, the only one autopilot promotes from, `Ready`, `In Progress`, `In Review`, `Blocked`, plus a terminal `Done`, which the dispatcher reaches only for an integrated sub-card). On GitHub Projects v2 this is the value of the project's Status single-select field, not the issue's open/closed state.
+The column a card sits in (`Backlog`, the only one autopilot promotes from, `Ready`, `In Progress`, `In Review`, `Blocked`, plus a terminal `Done`, which the dispatcher reaches only for an integrated sub-card, or for a spec whose sub-cards are all `Done` with nothing left to deliver). On GitHub Projects v2 this is the value of the project's Status single-select field, not the issue's open/closed state.
 _Avoid_: status, colonne, column.
 
 **Dispatcher**:

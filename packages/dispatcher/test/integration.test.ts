@@ -276,6 +276,33 @@ describe("integrationBranches", { timeout: 30_000 }, () => {
     expect(await git(origin, "rev-parse", "refs/heads/agent/men-9")).toBe(theirs);
   });
 
+  it("reports a branch holding commits the fetched base does not as undelivered", async () => {
+    const { host, person } = await repositories();
+    const branches = branchesOf(host);
+    await branches.ensure("agent/men-9");
+    await pushFrom(person, "agent/men-9", "integrated-slice");
+
+    expect(await branches.undelivered("agent/men-9")).toBe(true);
+  });
+
+  it("reports nothing undelivered for a branch equal to or behind the fetched base", async () => {
+    const { host, person } = await repositories();
+    const branches = branchesOf(host);
+    await branches.ensure("agent/men-9");
+    expect(await branches.undelivered("agent/men-9")).toBe(false);
+    // Every slice reached main through its own pull request: main moved past the integration branch.
+    await pushFrom(person, "main", "delivered-slice");
+    await remoteBase(host, "main").refresh();
+
+    expect(await branches.undelivered("agent/men-9")).toBe(false);
+  });
+
+  it("reports nothing undelivered for a missing integration branch", async () => {
+    const { host } = await repositories();
+
+    expect(await branchesOf(host).undelivered("agent/men-9")).toBe(false);
+  });
+
   it("lands two sub-cards finishing together, one after the other", async () => {
     const { origin, host } = await repositories();
     const branches = branchesOf(host);

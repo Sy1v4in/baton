@@ -115,13 +115,27 @@ export function integrationBranches(options: IntegrationOptions): IntegrationBra
     });
   }
 
+  async function existsOnRemote(name: string): Promise<boolean> {
+    return (await runGit(["ls-remote", "--heads", "origin", `refs/heads/${name}`])).trim() !== "";
+  }
+
+  /**
+   * Whether the integration branch on the remote holds commits the fetched base does not: listed first, since a
+   * branch no sub-card ever landed on was never created, and then holds nothing to deliver.
+   */
+  async function undelivered(name: string): Promise<boolean> {
+    if (!(await withRetries(() => existsOnRemote(name), attempts, sleep))) return false;
+    const ref = await refresh(name);
+    const ahead = await runGit(["rev-list", "--count", `${options.base}..${ref}`]);
+    return Number(ahead.trim()) > 0;
+  }
+
   return {
     ensure: (name) =>
       serially(() =>
         withRetries(
           async () => {
-            const listed = await runGit(["ls-remote", "--heads", "origin", `refs/heads/${name}`]);
-            if (listed.trim() !== "") return;
+            if (await existsOnRemote(name)) return;
             await runGit(["push", "origin", `${options.base}:refs/heads/${name}`]);
           },
           attempts,
@@ -132,6 +146,7 @@ export function integrationBranches(options: IntegrationOptions): IntegrationBra
     // Refused while the branch is checked out in a worktree (a run's preserved one): the caller blocks the spec.
     reset: (name) => serially(() => runGit(["branch", "--force", name, `refs/remotes/origin/${name}`]).then(() => {})),
     close: (name) => close(name),
+    undelivered: (name) => serially(() => undelivered(name)),
     land: (name, branch) =>
       serially(async () => {
         const worktree = await mkdtemp(join(tmpdir(), "baton-land-"));
