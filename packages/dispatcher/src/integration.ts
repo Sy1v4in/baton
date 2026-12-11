@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { remoteBase } from "./base.ts";
-import type { IntegrationBranches, Landing } from "./dispatcher.ts";
+import type { Closing, IntegrationBranches, Landing } from "./dispatcher.ts";
 import { type GitRunner, gitRunner } from "./git.ts";
 import { type Sleep, sleepFor, withRetries } from "./retries.ts";
 
@@ -91,6 +91,30 @@ export function integrationBranches(options: IntegrationOptions): IntegrationBra
     throw new Error(`the integration branch ${name} kept moving: ${rebaseAttempts} rebases were each overtaken by a push`);
   }
 
+  /**
+   * Pushes the integration branch with `--force-with-lease` against the tip fetched before the closing integrator
+   * ran: the lease expects the remote-tracking ref, which the run never refreshes. A `[rejected]` push means the
+   * lease check failed (someone pushed since), not a fast-forward that cannot happen under force; any other failure
+   * is thrown and the caller blocks the spec.
+   */
+  function close(name: string): Promise<Closing> {
+    return serially(async () => {
+      const expected = (await runGit(["rev-parse", `refs/remotes/origin/${name}`])).trim();
+      try {
+        await runGit([
+          "push",
+          `--force-with-lease=refs/heads/${name}:${expected}`,
+          "origin",
+          `refs/heads/${name}:refs/heads/${name}`,
+        ]);
+        return { status: "pushed" };
+      } catch (error) {
+        if (describe(error).includes("[rejected]")) return { status: "lease-rejected" };
+        throw error;
+      }
+    });
+  }
+
   return {
     ensure: (name) =>
       serially(() =>
@@ -105,6 +129,7 @@ export function integrationBranches(options: IntegrationOptions): IntegrationBra
         ),
       ),
     refresh: (name) => serially(() => refresh(name)),
+    close: (name) => close(name),
     land: (name, branch) =>
       serially(async () => {
         const worktree = await mkdtemp(join(tmpdir(), "baton-land-"));
