@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Card, CardId } from "../../src/board.ts";
 import type { AgentJob } from "../../src/dispatcher.ts";
 import type { Harness, HarnessJob, SandboxExtras, ToolCall } from "../../src/harnesses/harness.ts";
+import type { SandboxTarget } from "../../src/rules.ts";
 import { SandcastleRunner } from "../../src/sandcastle/runner.ts";
 import type { SandboxFactories } from "../../src/sandcastle/sandboxes.ts";
 import type { Rule } from "../../src/rules.ts";
@@ -47,21 +48,22 @@ async function harnessed(
     failSandbox?: boolean;
     /** What the agent streams while it runs, through the logging callback the runner hands Sandcastle. */
     stream?: AgentStreamEvent[];
-    /** The credentials the harness hands the sandbox, and the env its agent gets. */
+    /** The credentials the harness hands the sandbox, and the env its agent always gets. */
     secrets?: string[];
-    providerEnv?: Record<string, string>;
+    launchEnv?: Record<string, string>;
+    /** The sandbox targets the harness runs on. */
+    sandboxes?: SandboxTarget[];
     /** The tool calls the harness finds in a raw line of its agent's output. */
     parseRawLine?: (line: string) => ToolCall[];
   } = {},
 ) {
   const events: string[] = [];
   const jobs: HarnessJob[] = [];
-  const agentEnvs: Record<string, string>[] = [];
   const extras: SandboxExtras[] = [];
   let runOptions: Record<string, unknown> | undefined;
   const harness: Harness = {
     name: "claude",
-    sandboxes: ["local"],
+    sandboxes: options.sandboxes ?? ["local"],
     async prepare(job) {
       events.push("prepare");
       jobs.push(job);
@@ -69,10 +71,7 @@ async function harnessed(
         mounts: [{ hostPath: "/staged", sandboxPath: "/staged" }],
         env: { CONFIG_HOME: "/staged" },
         secrets: options.secrets ?? [],
-        agent(env) {
-          agentEnvs.push(env);
-          return { name: "fake", env: { ...env, ...options.providerEnv } } as unknown as AgentProvider;
-        },
+        launch: { harness: "claude", model: "sonnet", env: { ANTHROPIC_API_KEY: "sk-ant", ...options.launchEnv }, sessions: {} },
         dispose: async () => {
           events.push("harness disposed");
         },
@@ -80,13 +79,13 @@ async function harnessed(
     },
     parseRawLine: options.parseRawLine ?? (() => []),
   };
-  const local: SandboxFactories["local"] = async (given) => {
+  const create: SandboxFactories["local"]["create"] = async (given) => {
     events.push("sandbox");
     extras.push(given);
     if (options.failSandbox) throw new Error("no sandbox");
     return {
       provider: {} as SandboxProvider,
-      agentEnv: { ...given.env, SANDBOX_TMP: "/tmp/run" },
+      agentEnv: { ...given.env, SANDBOX_TMP: "/tmp/run", ANTHROPIC_API_KEY: "from-the-sandbox" },
       dispose: async () => {
         events.push("sandbox disposed");
       },
@@ -103,15 +102,15 @@ async function harnessed(
   const runner = new SandcastleRunner({
     repoPath: "/repo",
     harnesses: { claude: harness },
-    sandboxes: { local, cloud: local },
+    sandboxes: { local: { hostStaging: true, create }, cloud: { hostStaging: false, create } },
     skillsPath: await skillsRoot(),
     runAgent,
   });
-  return { runner, events, jobs, agentEnvs, extras, runOptions: () => runOptions };
+  return { runner, events, jobs, extras, runOptions: () => runOptions, agent: () => runOptions?.agent as AgentProvider | undefined };
 }
 
 describe("SandcastleRunner", () => {
-  it("prepares the harness, opens the sandbox with what it staged, and runs the agent it builds from the sandbox env", async () => {
+  it("prepares the harness, opens the sandbox with what it staged, and runs the agent it resolved in the sandbox env", async () => {
     const wired = await harnessed();
 
     const outcome = await wired.runner.run(job, new AbortController().signal);
@@ -121,13 +120,14 @@ describe("SandcastleRunner", () => {
       rule,
       skills: { pool: expect.stringMatching(/pool$/), names: ["tdd"] },
       checkout: { path: "/repo", baseRef: "origin/main" },
+      hostStaging: true,
     });
     expect(wired.extras[0]).toEqual({ mounts: [{ hostPath: "/staged", sandboxPath: "/staged" }], env: { CONFIG_HOME: "/staged" } });
-    expect(wired.agentEnvs[0]).toEqual({ CONFIG_HOME: "/staged", SANDBOX_TMP: "/tmp/run" });
+    // The launch's env wins over the sandbox's: the model access was chosen at startup.
+    expect(wired.agent()).toMatchObject({ name: "claude-code", env: { CONFIG_HOME: "/staged", SANDBOX_TMP: "/tmp/run", ANTHROPIC_API_KEY: "sk-ant" } });
     expect(wired.runOptions()).toMatchObject({
       name: "MEN-7",
       cwd: "/repo",
-      agent: { name: "fake" },
       branchStrategy: { type: "branch", branch: "agent/men-7", baseBranch: "origin/main" },
     });
     // Without a recorded run, Sandcastle keeps its own default log.
@@ -197,6 +197,14 @@ describe("SandcastleRunner", () => {
       'harness "claude" is not supported in the cloud sandbox (it runs on: local)',
     );
     expect(wired.events).toEqual([]);
+  });
+
+  it("tells the harness whether the sandbox target mounts what it stages", async () => {
+    const wired = await harnessed({ sandboxes: ["local", "cloud"] });
+
+    await wired.runner.run({ ...job, target: "cloud" }, new AbortController().signal);
+
+    expect(wired.jobs[0]?.hostStaging).toBe(false);
   });
 
   it("tells the dispatcher which sandbox targets a rule's harness runs on, so it never claims an impossible run", async () => {
@@ -326,7 +334,7 @@ describe("SandcastleRunner and the run's records", () => {
     const wired = await harnessed({
       // The harness declares its credentials, wherever it puts them (env or staged config files).
       secrets: ["iap-bearer-0123456789", "sk-or-abcdefghijkl"],
-      providerEnv: {
+      launchEnv: {
         ANTHROPIC_AUTH_TOKEN: "sk-or-abcdefghijkl",
         ANTHROPIC_BASE_URL: "https://gateway.example/v1",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-4-5",

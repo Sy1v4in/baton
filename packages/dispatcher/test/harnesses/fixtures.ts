@@ -16,16 +16,6 @@ export const rule: Rule = {
   harness: "claude",
 };
 
-/** Records every (model, options) a harness hands its Sandcastle provider factory. */
-export function recordingProvider<O>(): { calls: Array<{ model: string; options: O | undefined }>; factory: never } {
-  const calls: Array<{ model: string; options: O | undefined }> = [];
-  const factory = (model: string, options?: O) => {
-    calls.push({ model, options });
-    return { name: "recorded" };
-  };
-  return { calls, factory: factory as never };
-}
-
 const scratch: string[] = [];
 
 export async function cleanScratch(): Promise<void> {
