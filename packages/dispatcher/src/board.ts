@@ -35,7 +35,10 @@ export type CardQuery = {
   claimStates: string[];
   /** The label gate. When set, a card without it is never dispatched. */
   label?: string;
-  /** The ids of the cards the dispatcher's agents work on: the listing says where each one went once it no longer qualifies. */
+  /**
+   * The ids of the cards the dispatcher's agents work on, and of the specs of those that are sub-cards: the listing
+   * says where each one went once it no longer qualifies.
+   */
   running?: CardId[];
 };
 

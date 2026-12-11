@@ -136,6 +136,8 @@ type RunningJob = Omit<AgentJob, "run"> & {
   controller: AbortController;
   /** Set once the run is over, so the dispatcher's own state changes are not mistaken for a human move. */
   finishing: boolean;
+  /** Set once a sub-card's spec was seen in its claim state with the label gate: only then can it lose the gate. */
+  specCarriedLabelGate?: boolean;
   done: Promise<void>;
   /** The run's records; absent when they could not be opened, which never stops the agent. */
   run?: RunHandle;
@@ -195,7 +197,7 @@ export class Dispatcher {
         triggerStates: this.triggerStates,
         claimStates: this.claimStates,
         label: this.config.label,
-        running: [...this.running.keys()],
+        running: this.runningCardsAndTheirSpecs(),
       });
     } catch (error) {
       // The status still says the dispatcher is alive, and why nothing moves; the caller reports the failure.
@@ -386,29 +388,56 @@ export class Dispatcher {
   }
 
   /**
+   * The cards the board must say where they went once they no longer qualify: the running cards, and the specs of
+   * those that are sub-cards, since a spec is one switch for all its work.
+   */
+  private runningCardsAndTheirSpecs(): CardId[] {
+    const ids = new Set<CardId>(this.running.keys());
+    for (const job of this.running.values()) if (job.card.parent !== undefined) ids.add(job.card.parent.id);
+    return [...ids];
+  }
+
+  /**
    * Stops every agent whose card no longer qualifies in its claim state, saying why: where the card went (and why the
-   * board ignores it there), or the label gate it lost.
+   * board ignores it there), or the label gate it lost. A sub-card's agent also stops when its spec leaves that claim
+   * state, or loses the label gate there: the sub-card is left in place, and the next tick turns it into a stale claim.
    */
   private cancelMovedCards({ cards, ignored, departed }: CardListing): void {
     const qualifying = new Map<string, Card | IgnoredCard>([...cards, ...ignored].map((card) => [card.id, card]));
     const departedById = new Map(departed.map((card) => [card.id, card]));
+    const asListed = (cardId: CardId) => qualifying.get(cardId) ?? departedById.get(cardId);
     for (const [cardId, job] of this.running) {
       if (job.finishing || job.controller.signal.aborted) continue;
-      const listed = qualifying.get(cardId);
-      if (listed?.state === job.rule.claim) continue;
-      job.controller.abort(new Error(this.whyStopped(listed ?? departedById.get(cardId), job.rule)));
+      if (qualifying.get(cardId)?.state !== job.rule.claim) {
+        const subject = job.card.hasSubCards ? specLabel(job.card) : "card";
+        job.controller.abort(new Error(this.whyStopped(asListed(cardId), job.rule, subject)));
+        continue;
+      }
+      const spec = job.card.parent;
+      if (spec === undefined) continue;
+      if (qualifying.get(spec.id)?.state === job.rule.claim) {
+        job.specCarriedLabelGate = true;
+        continue;
+      }
+      // A sub-card's claim moves its spec to the claim state whatever its labels: a spec that never carried the label
+      // gate there cannot lose it, and only leaving the claim state stops its sub-cards.
+      if (asListed(spec.id)?.state === job.rule.claim && !job.specCarriedLabelGate) continue;
+      job.controller.abort(new Error(this.whyStopped(asListed(spec.id), job.rule, specLabel(spec))));
     }
   }
 
-  /** Why a running card's agent stops, from the card as the board lists it now (`undefined`: the board lost it). */
-  private whyStopped(card: Card | IgnoredCard | undefined, rule: Rule): string {
-    if (card === undefined) return "card left the states the dispatcher watches";
+  /**
+   * Why a running agent stops, from its card or its spec as the board lists it now (`undefined`: the board lost it).
+   * A spec is named, so that a sub-card's comment says which move stopped it.
+   */
+  private whyStopped(card: Card | IgnoredCard | undefined, rule: Rule, subject: string): string {
+    if (card === undefined) return `${subject} left the states the dispatcher watches`;
     if (card.state !== rule.claim) {
       const why = "reason" in card ? ` (ignored: ${card.reason})` : "";
-      return `card was moved to "${card.state}"${why}`;
+      return `${subject} was moved to "${card.state}"${why}`;
     }
-    if (!this.carriesLabelGate(card)) return `card in "${card.state}" no longer carries the label gate "${this.config.label}"`;
-    return `card in "${card.state}" no longer qualifies for the dispatcher`;
+    if (!this.carriesLabelGate(card)) return `${subject} in "${card.state}" no longer carries the label gate "${this.config.label}"`;
+    return `${subject} in "${card.state}" no longer qualifies for the dispatcher`;
   }
 
   /**
@@ -1036,6 +1065,11 @@ function endedWithoutReport(signal: AbortSignal, error: unknown, who: string): {
 function verdictOn(card: Card, verdict: CardVerdict["verdict"], details: Pick<CardVerdict, "reason" | "runId">): CardVerdict {
   // A detail left undefined is left out of the status, which is written as JSON.
   return { repository: card.repository, cardKey: card.key, title: card.title, verdict, ...details };
+}
+
+/** How a stop comment names a spec: by its key, so that a sub-card's comment says which move stopped it. */
+function specLabel(spec: Pick<Card, "key">): string {
+  return `spec \`${spec.key}\``;
 }
 
 function branchFor(cardKey: CardKey): string {
