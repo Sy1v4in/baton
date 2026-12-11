@@ -4,11 +4,12 @@ import { dirname, join } from "node:path";
 import type { AgentProvider, AgentStreamEvent, LoggingOption, run, SandboxProvider } from "@ai-hero/sandcastle";
 import { RecordsReader, RecordsWriter, type BoardId, type CardKey, type Repository, type RunHandle } from "@baton/dispatcher-records";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Card, CardId } from "../src/board.ts";
-import type { AgentJob } from "../src/dispatcher.ts";
-import type { Harness, HarnessJob, SandboxExtras, ToolCall } from "../src/harnesses/harness.ts";
-import { SandcastleRunner, type SandboxFactories } from "../src/runner.ts";
-import type { Rule } from "../src/rules.ts";
+import type { Card, CardId } from "../../src/board.ts";
+import type { AgentJob } from "../../src/dispatcher.ts";
+import type { Harness, HarnessJob, SandboxExtras, ToolCall } from "../../src/harnesses/harness.ts";
+import { SandcastleRunner } from "../../src/sandcastle/runner.ts";
+import type { SandboxFactories } from "../../src/sandcastle/sandboxes.ts";
+import type { Rule } from "../../src/rules.ts";
 
 const rule: Rule = {
   role: "builder",
