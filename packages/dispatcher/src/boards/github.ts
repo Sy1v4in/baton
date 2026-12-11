@@ -411,7 +411,7 @@ export const github: BoardModule = {
     return {
       id: `github:${owner}/projects/${projectNumber}` as BoardId,
       description: `GitHub project #${projectNumber} on ${owner}/${repo}`,
-      defaults: { claim: "In progress", success: "In review", label: "ready-for-agent", done: "Done" },
+      defaults: { claim: "In progress", success: "In review", label: "ready-for-agent", done: "Done", backlog: "Backlog" },
       // The card is an issue of the repository the pull request is opened on.
       cardReference: (card) => `#${card.key}`,
       async open() {

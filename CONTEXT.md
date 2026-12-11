@@ -40,7 +40,7 @@ _Avoid_: feature branch, spec branch.
 A sub-card whose work is rebased onto its spec's integration branch. Integration moves it to `Done`, which is what unblocks the sub-cards it blocks.
 
 **State**:
-The column a card sits in (`Ready`, `In Progress`, `In Review`, `Blocked`, plus a terminal `Done`, which the dispatcher reaches only for an integrated sub-card). On GitHub Projects v2 this is the value of the project's Status single-select field, not the issue's open/closed state.
+The column a card sits in (`Backlog`, the only one autopilot promotes from, `Ready`, `In Progress`, `In Review`, `Blocked`, plus a terminal `Done`, which the dispatcher reaches only for an integrated sub-card). On GitHub Projects v2 this is the value of the project's Status single-select field, not the issue's open/closed state.
 _Avoid_: status, colonne, column.
 
 **Dispatcher**:

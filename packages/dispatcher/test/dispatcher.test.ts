@@ -56,7 +56,7 @@ function cardId(id: string): CardId {
 }
 
 function config(overrides: Partial<DispatcherConfig> = {}): DispatcherConfig {
-  return { rules: [builder], label: "agent", cloudLabel: "agent:cloud", autopilotLabel: "autopilot", maxConcurrent: 2, doneState: "Done", ...overrides };
+  return { rules: [builder], label: "agent", cloudLabel: "agent:cloud", autopilotLabel: "autopilot", maxConcurrent: 2, doneState: "Done", backlogState: "Backlog", ...overrides };
 }
 
 function outcome(status: AgentOutcome["status"], summary = "Did the work."): AgentOutcome {
@@ -1739,6 +1739,150 @@ async function reviewed(runner: ControlledRunner, index = 0): Promise<Controlled
   (await nextRunFor(runner, "9", index)).finish({ ...outcome("done", "Reviewed."), branch: "agent/men-9" });
   return nextRunFor(runner, "9", index + 1);
 }
+
+/** Spec MEN-9 in its claim state with `labels` (the label gate and `autopilot` by default), and its sub-cards as given. */
+function autopilotSpec(subCards: Card[], labels = ["agent", "autopilot"]): Card[] {
+  return [card("9", { state: "In Progress", hasSubCards: true, labels }), ...subCards];
+}
+
+/** A sub-card of the spec in its claim state, waiting in the backlog state unless told otherwise. */
+function backlogSubCard(id: string, overrides: Partial<Card> = {}): Card {
+  return subCard(id, { state: "Backlog", parent: { id: cardId("9"), key: "MEN-9" as CardKey, state: "In Progress" }, ...overrides });
+}
+
+describe("Autopilot", () => {
+  it("moves a spec's promotable sub-cards from the backlog state to Ready, then starts them in parallel within the slots", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, reader, dispatcher } = setup(
+      autopilotSpec([backlogSubCard("1"), backlogSubCard("2"), backlogSubCard("3")]),
+      config(),
+      { publisher, integration },
+    );
+
+    await dispatcher.tick();
+
+    expect(["1", "2", "3"].map((id) => board.card(cardId(id)).state)).toEqual(["Ready", "Ready", "Ready"]);
+    expect(runner.runs).toEqual([]);
+
+    await dispatcher.tick();
+
+    expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1", "2"]);
+    expect(board.card(cardId("3")).state).toBe("Ready");
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toContainEqual({
+      repository: "acme/menu",
+      cardKey: "MEN-3",
+      title: "Card 3",
+      verdict: "waiting",
+      reason: "no free slot",
+    });
+  });
+
+  it("promotes the next sub-card on the tick after its blocker is done", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(
+      autopilotSpec([backlogSubCard("1"), backlogSubCard("2", { blockedBy: [{ key: "MEN-1" as CardKey, state: "Backlog" }] })]),
+      config(),
+      { publisher, integration },
+    );
+    await dispatcher.tick();
+    expect(board.card(cardId("2")).state).toBe("Backlog");
+    await dispatcher.tick();
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+    expect(board.card(cardId("1")).state).toBe("Done");
+    // The board reports a blocker with its current state.
+    board.add({ ...board.card(cardId("2")), blockedBy: [{ key: "MEN-1" as CardKey, state: "Done" }] });
+
+    await dispatcher.tick();
+    expect(board.card(cardId("2")).state).toBe("Ready");
+    await dispatcher.tick();
+
+    expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1", "2"]);
+    expect(runner.runFor("2").job.base).toBe("origin/agent/men-9");
+  });
+
+  it("never promotes a sub-card outside the backlog state, without the label gate, with an open blocker or with sub-cards", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(
+      autopilotSpec([
+        backlogSubCard("1", { state: "Blocked" }),
+        backlogSubCard("2", { state: "In Review" }),
+        backlogSubCard("3", { state: "Done" }),
+        backlogSubCard("4", { labels: [] }),
+        backlogSubCard("5", { blockedBy: [{ key: "MEN-1" as CardKey, state: "Blocked" }] }),
+        backlogSubCard("6", { hasSubCards: true }),
+      ]),
+      config(),
+      { publisher, integration },
+    );
+
+    await dispatcher.tick();
+    await dispatcher.tick();
+
+    expect(["1", "2", "3", "4", "5", "6"].map((id) => board.card(cardId(id)).state)).toEqual([
+      "Blocked",
+      "In Review",
+      "Done",
+      "Backlog",
+      "Backlog",
+      "Backlog",
+    ]);
+    expect(runner.runs).toEqual([]);
+  });
+
+  it("stops promoting once the label is removed, while the running sub-card finishes and lands", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(
+      autopilotSpec([backlogSubCard("1"), backlogSubCard("2", { blockedBy: [{ key: "MEN-1" as CardKey, state: "Backlog" }] })]),
+      config(),
+      { publisher, integration },
+    );
+    await dispatcher.tick();
+    await dispatcher.tick();
+    board.add({ ...board.card(cardId("9")), labels: ["agent"] });
+
+    await dispatcher.tick();
+    expect(runner.runFor("1").signal.aborted).toBe(false);
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+    board.add({ ...board.card(cardId("2")), blockedBy: [{ key: "MEN-1" as CardKey, state: "Done" }] });
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("Done");
+    expect(board.card(cardId("2")).state).toBe("Backlog");
+    expect(board.card(cardId("9")).state).toBe("In Progress");
+    expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1"]);
+  });
+
+  it("starts promoting once the label is added to a spec already in its claim state", async () => {
+    const { publisher, integration } = publishing();
+    const { board, dispatcher } = setup(
+      autopilotSpec([backlogSubCard("1")], ["agent"]),
+      config(),
+      { publisher, integration },
+    );
+    await dispatcher.tick();
+    expect(board.card(cardId("1")).state).toBe("Backlog");
+
+    board.add({ ...board.card(cardId("9")), labels: ["agent", "autopilot"] });
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("Ready");
+  });
+
+  it("promotes on the label named by the configuration", async () => {
+    const { publisher, integration } = publishing();
+    const { board, dispatcher } = setup(
+      autopilotSpec([backlogSubCard("1")], ["agent", "chain"]),
+      config({ autopilotLabel: "chain" }),
+      { publisher, integration },
+    );
+
+    await dispatcher.tick();
+
+    expect(board.card(cardId("1")).state).toBe("Ready");
+  });
+});
 
 describe("Closing a finished spec", () => {
   it("starts a reviewer run on the spec's integration branch first, recorded as a run of the spec", async () => {

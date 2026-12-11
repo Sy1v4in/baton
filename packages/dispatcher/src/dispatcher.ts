@@ -226,9 +226,9 @@ export class Dispatcher {
             await this.staleClaim(card, claimedBy);
             continue;
           }
-          // A spec in its claim state is reconciled every tick: it stays live while any sub-card is not done,
-          // and once every sub-card is done and no closing run is alive, closing starts. Unless the spec's latest
-          // closing run was interrupted: then it is a stale claim, moved to Blocked, and only a human restarting it.
+          // A spec in its claim state is reconciled every tick: with autopilot its frontier is promoted, it stays
+          // live while any sub-card is not done, and once every sub-card is done and no closing run is alive, closing
+          // starts. Unless the spec's latest closing run was interrupted: then it is a stale claim, moved to Blocked.
           try {
             await this.reconcileSpec(card, claimedBy);
           } catch (error) {
@@ -240,7 +240,7 @@ export class Dispatcher {
         if (!rule) continue;
         // Judged after the board's own conditions: a card in a trigger state whose blocker is not the board's done
         // state is an ignored card, and is claimed on the first tick after its last blocker reaches that state.
-        if (card.blockedBy.some((blocker) => blocker.state !== this.config.doneState)) {
+        if (this.hasOpenBlocker(card)) {
           ignored.push(verdictOn(card, "ignored", { reason: OPEN_BLOCKER }));
           continue;
         }
@@ -407,8 +407,7 @@ export class Dispatcher {
       const why = "reason" in card ? ` (ignored: ${card.reason})` : "";
       return `card was moved to "${card.state}"${why}`;
     }
-    const { label } = this.config;
-    if (label !== undefined && !card.labels.includes(label)) return `card in "${card.state}" no longer carries the label gate "${label}"`;
+    if (!this.carriesLabelGate(card)) return `card in "${card.state}" no longer carries the label gate "${this.config.label}"`;
     return `card in "${card.state}" no longer qualifies for the dispatcher`;
   }
 
@@ -429,13 +428,15 @@ export class Dispatcher {
   }
 
   /**
-   * Reconciles a spec in its claim state, once per tick. While any sub-card is not done the spec stays live, never
-   * a stale claim. Once every sub-card is done, closing starts unless the spec's latest closing run was interrupted:
-   * a restart never resumes closing on its own, so the spec is a stale claim, moved to Blocked (ADR 0002). A closing
-   * run already alive was skipped by the tick's running-cards check.
+   * Reconciles a spec in its claim state, once per tick. While it carries autopilot its frontier is promoted, and
+   * removing the label only stops the promotion: running sub-cards finish. While any sub-card is not done the spec
+   * stays live, never a stale claim. Once every sub-card is done, closing starts unless the spec's latest closing run
+   * was interrupted: a restart never resumes closing on its own, so the spec is a stale claim, moved to Blocked
+   * (ADR 0002). A closing run already alive was skipped by the tick's running-cards check.
    */
   private async reconcileSpec(card: Card, rule: Rule): Promise<void> {
     const subCards = await this.board.subCards(card.id);
+    if (card.labels.includes(this.config.autopilotLabel)) await this.promoteFrontier(subCards, rule.trigger);
     if (subCards.some((sub) => sub.state !== this.config.doneState)) return;
     const latest = await this.records.latestRun(card.repository, card.key);
     if (latest?.outcome === "interrupted") {
@@ -445,6 +446,37 @@ export class Dispatcher {
     if (this.running.size >= this.config.maxConcurrent) return; // waits for a slot like any run
     if (!this.integration || !this.publisher) return; // specs only reach here on a publishing repository
     await this.startClosing(card, rule, this.integration);
+  }
+
+  /**
+   * Autopilot chains a spec: every sub-card that waits in the backlog state, carries the label gate, has no open
+   * blocker and is not a nested spec is moved to the spec rule's trigger state, where the usual path picks it up on a later
+   * tick, within the slots. Any other sub-card is never touched: a `Blocked`, `In review` or `Done` one is never re-run,
+   * one without the label gate is left to humans. One sub-card the board refuses to move does not hold back the others.
+   */
+  private async promoteFrontier(subCards: Card[], trigger: string): Promise<void> {
+    const { backlogState } = this.config;
+    const frontier = subCards.filter(
+      (sub) => sub.state === backlogState && this.carriesLabelGate(sub) && !this.hasOpenBlocker(sub) && !sub.hasSubCards,
+    );
+    for (const sub of frontier) {
+      try {
+        await this.board.moveCard(sub.id, trigger);
+        this.log.info(`${sub.key}: autopilot "${backlogState}" -> "${trigger}"`);
+      } catch (error) {
+        this.log.error(`${sub.key}: could not promote the sub-card: ${describe(error)}`);
+      }
+    }
+  }
+
+  /** Without a configured label gate, every card carries it. */
+  private carriesLabelGate(card: Card): boolean {
+    return this.config.label === undefined || card.labels.includes(this.config.label);
+  }
+
+  /** A blocker is open until it reaches the board's done state; a card with one never starts. */
+  private hasOpenBlocker(card: Card): boolean {
+    return card.blockedBy.some((blocker) => blocker.state !== this.config.doneState);
   }
 
   /**

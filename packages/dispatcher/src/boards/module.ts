@@ -17,8 +17,11 @@ export type ConfiguredBoard = {
   id: BoardId;
   /** How the startup log names the board. */
   description: string;
-  /** The board's own defaults: the rule state names match its Status options, the label applies when `AGENT_LABEL` is unset. */
-  defaults: { claim: string; success: string; label: string; done: string };
+  /**
+   * The board's own defaults: the rule state names match its Status options, the label applies when `AGENT_LABEL` is
+   * unset, `done` is the state a blocker must reach and `backlog` the only state autopilot promotes a sub-card from.
+   */
+  defaults: { claim: string; success: string; label: string; done: string; backlog: string };
   /** How a pull request names the card so the board links the two: `#12` on GitHub, `MEN-123` on Linear. */
   cardReference(card: Card): string;
   /** Resolves the repository from the host checkout at `repoPath` when the board names none, then builds the adapter. */

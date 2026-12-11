@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type DispatcherConfig, type Rule, validateConfig } from "../src/rules.ts";
 
-const STATES = ["Ready", "In Progress", "In Review", "Reviewing", "Blocked", "Done"];
+const STATES = ["Backlog", "Ready", "In Progress", "In Review", "Reviewing", "Blocked", "Done"];
 
 function rule(overrides: Partial<Rule> = {}): Rule {
   return {
@@ -18,7 +18,7 @@ function rule(overrides: Partial<Rule> = {}): Rule {
 }
 
 function config(rules: Rule[], maxConcurrent = 1): DispatcherConfig {
-  return { rules, label: "agent", cloudLabel: "agent:cloud", autopilotLabel: "autopilot", maxConcurrent, doneState: "Done" };
+  return { rules, label: "agent", cloudLabel: "agent:cloud", autopilotLabel: "autopilot", maxConcurrent, doneState: "Done", backlogState: "Backlog" };
 }
 
 describe("validateConfig", () => {
@@ -51,6 +51,10 @@ describe("validateConfig", () => {
 
   it("rejects a board whose done state is missing", () => {
     expect(() => validateConfig({ ...config([rule()]), doneState: "Shipped" }, STATES)).toThrow('the board has no done state "Shipped"');
+  });
+
+  it("rejects a board whose backlog state is missing", () => {
+    expect(() => validateConfig({ ...config([rule()]), backlogState: "Icebox" }, STATES)).toThrow('the board has no backlog state "Icebox"');
   });
 
   it("reports every problem at once", () => {

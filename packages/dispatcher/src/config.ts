@@ -96,6 +96,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       autopilotLabel: env.AUTOPILOT_LABEL ?? "autopilot",
       maxConcurrent: positiveInt(env, "MAX_CONCURRENT", 2),
       doneState: board.defaults.done,
+      backlogState: board.defaults.backlog,
     },
   };
 }
