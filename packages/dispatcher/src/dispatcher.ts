@@ -126,7 +126,10 @@ export type DispatcherOptions = {
 /** A started run: its card as claimed, whose key and title name the run in the dispatcher status. */
 type RunningJob = Omit<AgentJob, "run"> & {
   controller: AbortController;
-  /** Set once the run is over, so the dispatcher's own state changes are not mistaken for a human move. */
+  /**
+   * Set while no agent runs, from the moment one returns until the next one starts, so the dispatcher's own state
+   * changes are not mistaken for a human move; while an agent runs, a human move stops it.
+   */
   finishing: boolean;
   /**
    * The integration branch the run lands on: a sub-card's under its spec's autopilot, fixed at its claim and kept
@@ -729,10 +732,11 @@ export class Dispatcher {
     return next;
   }
 
-  /** Runs the stage's agent to completion. Once it returns, the dispatcher's own moves are no longer a human's. */
+  /** Runs the stage's agent to completion: a human move stops it until it returns. */
   private async runAgent(job: RunningJob, stage: RunStage): Promise<RunCommand> {
     const { card, rule, target, branch, run } = job;
     const { signal } = job.controller;
+    job.finishing = false;
     try {
       const { base, promptArgs } = await this.prepare(job, stage);
       const outcome = await this.runner.run({ card, rule, target, branch, base, run, promptArgs }, signal);
@@ -813,7 +817,6 @@ export class Dispatcher {
     job.run = await this.openRun({ card, rule: integrator, target, branch });
     // From here the run (and its comments) are the integrator's, still in the same slot and on the same card.
     job.rule = integrator;
-    job.finishing = false; // a human moving the card out of its claim state can still stop the integrator
     const driver = `${integrator.model}@${integrator.harness}`;
     await this.record(job, "claim", `Integrating \`${branch}\` onto \`${job.integrationBranch}\``);
     try {
@@ -828,7 +831,6 @@ export class Dispatcher {
   /** The closing integrator is the spec's next run: its own record, and stoppable again like any running agent. */
   private async startClosingIntegrator(job: RunningJob, specRule: Rule): Promise<void> {
     job.rule = closingIntegratorRule(specRule);
-    job.finishing = false;
     job.run = await this.openRun(job);
     await this.record(job, "claim", `Closing the spec: integrating the branch onto ${this.base.ref}`);
     this.log.info(`${job.card.key}: closing -> ${job.rule.role} agent (${job.rule.harness}, local sandbox)`);
