@@ -227,6 +227,26 @@ describe("integrationBranches", { timeout: 30_000 }, () => {
     expect(await git(host, "rev-parse", "agent/men-1")).toBe(subCardTip);
   });
 
+  it("starts a closing run from the fetched tip, so closing keeps a commit pushed while the reviewer ran", async () => {
+    const { origin, host, person } = await repositories();
+    const branches = branchesOf(host);
+    await branches.ensure("agent/men-9");
+    await branches.refresh("agent/men-9");
+    // The reviewer commits on the host's own copy of the integration branch, while a person pushes to it.
+    await subCardBranch(host, "agent/men-9", "origin/agent/men-9", { "review-fix.ts": "fix" });
+    const meanwhile = await pushFrom(person, "agent/men-9", "by-a-person");
+    await branches.land("agent/men-9", "agent/men-9");
+
+    await branches.refresh("agent/men-9");
+    await branches.reset("agent/men-9");
+    const closed = await branches.close("agent/men-9");
+
+    expect(closed).toEqual({ status: "pushed" });
+    expect(await git(host, "rev-parse", "refs/heads/agent/men-9")).toBe(await git(host, "rev-parse", "refs/remotes/origin/agent/men-9"));
+    expect(await git(origin, "merge-base", "--is-ancestor", meanwhile, "refs/heads/agent/men-9").then(() => true, () => false)).toBe(true);
+    expect(await filesOn(origin, "agent/men-9")).toEqual(["by-a-person", "first", "review-fix.ts"]);
+  });
+
   it("closes a spec by pushing the integration branch with a lease against the pre-run tip", async () => {
     const { origin, host } = await repositories();
     const branches = branchesOf(host);

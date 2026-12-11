@@ -129,6 +129,8 @@ export function integrationBranches(options: IntegrationOptions): IntegrationBra
         ),
       ),
     refresh: (name) => serially(() => refresh(name)),
+    // Refused while the branch is checked out in a worktree (a run's preserved one): the caller blocks the spec.
+    reset: (name) => serially(() => runGit(["branch", "--force", name, `refs/remotes/origin/${name}`]).then(() => {})),
     close: (name) => close(name),
     land: (name, branch) =>
       serially(async () => {

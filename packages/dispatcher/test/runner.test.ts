@@ -149,6 +149,22 @@ describe("SandcastleRunner", () => {
     });
   });
 
+  it("hands the prompt the card's key, title and description, and the extra values the job's role gives", async () => {
+    const wired = await harnessed();
+
+    await wired.runner.run(
+      { ...job, card: { ...card, title: "Refunds", description: "Refund an order." }, promptArgs: { BASE_BRANCH: "origin/main" } },
+      new AbortController().signal,
+    );
+
+    expect(wired.runOptions()?.promptArgs).toEqual({
+      CARD_KEY: "MEN-7",
+      CARD_TITLE: "Refunds",
+      CARD_DESCRIPTION: "Refund an order.",
+      BASE_BRANCH: "origin/main",
+    });
+  });
+
   it("runs the rule's prompt whatever the card's labels", async () => {
     for (const labels of [["spec"], ["task"], []]) {
       const wired = await harnessed();
