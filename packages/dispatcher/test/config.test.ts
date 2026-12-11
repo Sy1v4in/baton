@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.ts";
 
@@ -17,12 +18,17 @@ describe("loadConfig", () => {
     expect(config.board.description).toBe("Linear team MEN");
     expect(config.dispatcher.rules[0]).toMatchObject({ claim: "In Progress", success: "In Review" });
     expect(config.dispatcher.label).toBe("agent");
-    expect(config.dispatcher.rules[0]?.promptByLabel).toMatchObject({
-      spec: expect.stringContaining("spec.md"),
-      task: expect.stringContaining("task.md"),
-    });
     expect(config.pollIntervalMs).toBe(30_000);
     expect(config.baseBranch).toBe("main");
+  });
+
+  it("gives the builder one prompt, driving /implement, for every card", () => {
+    const builder = loadConfig(required).dispatcher.rules[0];
+
+    expect(builder).not.toHaveProperty("promptByLabel");
+    const prompt = readFileSync(builder?.promptFile ?? "", "utf8");
+    expect(prompt).toContain("`/implement` skill");
+    expect(prompt).not.toContain("/implement-spec");
   });
 
   it("forks agent branches from the BASE_BRANCH it is given", () => {
@@ -98,10 +104,6 @@ describe("loadConfig with a GitHub board", () => {
       claim: "In progress",
       success: "In review",
       failure: "Blocked",
-    });
-    expect(config.dispatcher.rules[0]?.promptByLabel).toMatchObject({
-      spec: expect.stringContaining("spec.md"),
-      task: expect.stringContaining("task.md"),
     });
   });
 

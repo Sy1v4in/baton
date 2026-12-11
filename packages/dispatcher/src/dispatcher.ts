@@ -1,5 +1,6 @@
 import {
   type BoardId,
+  type CardKey,
   type CardVerdict,
   type DispatcherStatus,
   type IgnoredReason,
@@ -12,6 +13,7 @@ import {
   type RunId,
   runPath,
 } from "@baton/dispatcher-records";
+import type { BaseRef } from "./base.ts";
 import type { Board, Card, CardId, CardListing, IgnoredCard } from "./board.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
 
@@ -28,6 +30,10 @@ export type AgentJob = {
   card: Card;
   rule: Rule;
   target: SandboxTarget;
+  /** The branch the agent works on and the host publishes from. An existing branch keeps its history. */
+  branch: string;
+  /** The ref `branch` forks from when it does not exist yet. */
+  base: string;
   /** The run's records; absent when they could not be opened, which never stops the agent. */
   run?: RunSink;
 };
@@ -44,8 +50,6 @@ export interface AgentRunner {
   /** Whether the rule's harness runs on `target`. Asked before the claim: a card it cannot run is never claimed. */
   supports(rule: Rule, target: SandboxTarget): boolean;
   run(job: AgentJob, signal: AbortSignal): Promise<AgentOutcome>;
-  /** Brings the code new runs fork from up to date. Called at most once per tick, before its first run starts. */
-  refreshBase(): Promise<void>;
 }
 
 /** Publishes finished agent work (push the branch, open a pull request). Returns null on boards that publish nothing. */
@@ -56,6 +60,8 @@ export interface Publisher {
 export type Logger = Pick<Console, "info" | "warn" | "error">;
 
 export type DispatcherOptions = {
+  /** The ref new agent branches fork from, refreshed at most once per tick, before its first run starts. */
+  base: BaseRef;
   /** Where every run is recorded, from its claim to its outcome. */
   records: RecordsWriter;
   /** The board's id in the records, e.g. `linear:MEN` or `github:acme/projects/3`. */
@@ -70,11 +76,8 @@ export type DispatcherOptions = {
   log?: Logger;
 };
 
-type RunningJob = {
-  /** The card as claimed: its key and title name the run in the dispatcher status. */
-  card: Card;
-  rule: Rule;
-  target: SandboxTarget;
+/** A started run: its card as claimed, whose key and title name the run in the dispatcher status. */
+type RunningJob = Omit<AgentJob, "run"> & {
   controller: AbortController;
   /** Set once the run is over, so the dispatcher's own state changes are not mistaken for a human move. */
   finishing: boolean;
@@ -99,6 +102,7 @@ export class Dispatcher {
   private readonly triggerStates: string[];
   private readonly claimStates: string[];
   private readonly board: Board;
+  private readonly base: BaseRef;
   private readonly runner: AgentRunner;
   private readonly publisher: Publisher | undefined;
   private readonly config: DispatcherConfig;
@@ -112,6 +116,7 @@ export class Dispatcher {
   constructor(board: Board, runner: AgentRunner, config: DispatcherConfig, options: DispatcherOptions) {
     this.board = board;
     this.runner = runner;
+    this.base = options.base;
     this.config = config;
     this.records = options.records;
     this.boardId = options.boardId;
@@ -198,7 +203,7 @@ export class Dispatcher {
   /** Refreshes the base and remembers how it went: an idle tick keeps reporting the latest fetch. */
   private async refreshBase(): Promise<void> {
     try {
-      await this.runner.refreshBase();
+      await this.base.refresh();
       this.baseFetch = "ok";
     } catch (error) {
       this.baseFetch = "failed";
@@ -319,7 +324,16 @@ export class Dispatcher {
   }
 
   private async start(card: Card, rule: Rule, target: SandboxTarget): Promise<void> {
-    const job: RunningJob = { card, rule, target, controller: new AbortController(), finishing: false, done: Promise.resolve() };
+    const job: RunningJob = {
+      card,
+      rule,
+      target,
+      branch: branchFor(card.key),
+      base: this.base.ref,
+      controller: new AbortController(),
+      finishing: false,
+      done: Promise.resolve(),
+    };
     // Registered before the claim so the next tick never sees a claimed card without its job.
     this.running.set(card.id, job);
     const driver = `${rule.model}@${rule.harness}`;
@@ -337,7 +351,7 @@ export class Dispatcher {
       this.running.delete(card.id);
       throw error;
     }
-    job.run = await this.openRun(card, rule, target);
+    job.run = await this.openRun(job);
     await this.record(job, "claim", `Claimed: "${rule.trigger}" -> "${rule.claim}" (${driver}, ${target} sandbox)`);
     try {
       await this.commentOnRun(job, formatRunStarted(job.run?.id, driver, target), '"Run started"');
@@ -349,7 +363,7 @@ export class Dispatcher {
     job.done = this.execute(job);
   }
 
-  private async openRun(card: Card, rule: Rule, target: SandboxTarget): Promise<RunHandle | undefined> {
+  private async openRun({ card, rule, target, branch }: RunningJob): Promise<RunHandle | undefined> {
     try {
       return await this.records.openRun({
         repository: card.repository,
@@ -361,7 +375,7 @@ export class Dispatcher {
         harness: rule.harness,
         model: rule.model,
         target,
-        branch: branchFor(card.key),
+        branch,
       });
     } catch (error) {
       // Records are for the operator; a failed write must not lose the run.
@@ -371,13 +385,13 @@ export class Dispatcher {
   }
 
   private async execute(job: RunningJob): Promise<void> {
-    const { card, rule, target, run } = job;
+    const { card, rule, target, branch, base, run } = job;
     // Decided before the board is updated, so the run closes with its outcome even when the board refuses.
     let closing: RunClosing | undefined;
     try {
       let outcome: AgentOutcome;
       try {
-        outcome = await this.runner.run({ card, rule, target, run }, job.controller.signal);
+        outcome = await this.runner.run({ card, rule, target, branch, base, run }, job.controller.signal);
       } catch (error) {
         job.finishing = true;
         const { signal } = job.controller;
@@ -490,7 +504,7 @@ function verdictOn(card: Card, verdict: CardVerdict["verdict"], details: Pick<Ca
   return { repository: card.repository, cardKey: card.key, title: card.title, verdict, ...details };
 }
 
-export function branchFor(cardKey: string): string {
+function branchFor(cardKey: CardKey): string {
   return `agent/${cardKey.toLowerCase()}`;
 }
 

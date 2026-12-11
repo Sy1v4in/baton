@@ -10,9 +10,8 @@ export type Rule = {
   claim: string;
   success: string;
   failure: string;
+  /** The role's prompt, the same for every card whatever its labels. */
   promptFile: string;
-  /** Cards whose labels match a key run that prompt instead; `promptFile` stays the fallback. */
-  promptByLabel?: Record<string, string>;
   model: string;
   /** The harness the rule runs on, resolved from AGENT_HARNESS at load time. */
   harness: HarnessName;

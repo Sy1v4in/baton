@@ -6,6 +6,7 @@ import { type BoardId, type CardKey, type Repository, RecordsReader, RecordsWrit
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Card, CardId, CardListing, CardQuery } from "../src/board.ts";
 import { InMemoryBoard } from "../src/boards/memory.ts";
+import type { BaseRef } from "../src/base.ts";
 import { type AgentJob, type AgentOutcome, type AgentRunner, type Logger, type Publisher, Dispatcher } from "../src/dispatcher.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "../src/rules.ts";
 
@@ -52,6 +53,18 @@ function outcome(status: AgentOutcome["status"], summary = "Did the work."): Age
   return { status, summary, branch: "agent/men-1", commits: ["0123456789abcdef"] };
 }
 
+/** The base new branches fork from, counting its refreshes or failing them with a set error. */
+class FakeBase implements BaseRef {
+  readonly ref = "origin/main";
+  refreshes = 0;
+  failure?: Error;
+
+  async refresh(): Promise<void> {
+    if (this.failure) throw this.failure;
+    this.refreshes++;
+  }
+}
+
 /** An agent runner whose runs stay pending until the test finishes or fails them. */
 class ControlledRunner implements AgentRunner {
   readonly runs: {
@@ -62,10 +75,13 @@ class ControlledRunner implements AgentRunner {
     finish(o: AgentOutcome): void;
     crash(e: Error): void;
   }[] = [];
-  refreshes = 0;
-  refreshFailure?: Error;
   /** The sandbox targets every rule's harness runs on. */
   targets: SandboxTarget[] = ["local", "cloud"];
+  private readonly base: FakeBase;
+
+  constructor(base: FakeBase) {
+    this.base = base;
+  }
 
   supports(_rule: Rule, target: SandboxTarget): boolean {
     return this.targets.includes(target);
@@ -74,13 +90,8 @@ class ControlledRunner implements AgentRunner {
   run(job: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
     return new Promise((resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      this.runs.push({ job, signal, refreshesBefore: this.refreshes, finish: resolve, crash: reject });
+      this.runs.push({ job, signal, refreshesBefore: this.base.refreshes, finish: resolve, crash: reject });
     });
-  }
-
-  async refreshBase(): Promise<void> {
-    if (this.refreshFailure) throw this.refreshFailure;
-    this.refreshes++;
   }
 
   runFor(cardId: string) {
@@ -154,9 +165,11 @@ type SetupOptions<B extends InMemoryBoard> = {
 
 function setup<B extends InMemoryBoard = InMemoryBoard>(cards: Card[], dispatcherConfig = config(), options: SetupOptions<B> = {}) {
   const board = options.board ?? (new InMemoryBoard(STATES, cards) as B);
-  const runner = new ControlledRunner();
+  const base = new FakeBase();
+  const runner = new ControlledRunner(base);
   const dir = options.records ?? recordsDir();
   const dispatcher = new Dispatcher(board, runner, dispatcherConfig, {
+    base,
     records: options.writer ?? new RecordsWriter({ dir, secrets: options.secrets }),
     boardId: BOARD_ID,
     repositories: ["acme/menu" as Repository],
@@ -165,31 +178,31 @@ function setup<B extends InMemoryBoard = InMemoryBoard>(cards: Card[], dispatche
     publisher: options.publisher,
     log: options.log ?? silent,
   });
-  return { board, runner, dispatcher, reader: new RecordsReader({ dir }) };
+  return { board, base, runner, dispatcher, reader: new RecordsReader({ dir }) };
 }
 
 describe("Dispatcher", () => {
   it("refreshes the base once per tick, before the first agent of that tick starts", async () => {
-    const { runner, dispatcher } = setup([card("1"), card("2")]);
+    const { base, runner, dispatcher } = setup([card("1"), card("2")]);
 
     await dispatcher.tick();
 
-    expect(runner.refreshes).toBe(1);
+    expect(base.refreshes).toBe(1);
     expect(runner.runs.map((run) => run.refreshesBefore)).toEqual([1, 1]);
   });
 
   it("leaves the base alone on a tick that starts no agent", async () => {
-    const { runner, dispatcher } = setup([card("1", { state: "Backlog" })]);
+    const { base, dispatcher } = setup([card("1", { state: "Backlog" })]);
 
     await dispatcher.tick();
 
-    expect(runner.refreshes).toBe(0);
+    expect(base.refreshes).toBe(0);
   });
 
   it("starts no agent on a stale base: cards stay ready and the next tick tries again", async () => {
     const errors: string[] = [];
-    const { board, runner, dispatcher } = setup([card("1")], config(), { log: { ...silent, error: (message: string) => errors.push(message) } });
-    runner.refreshFailure = new Error("could not fetch the base branch origin/main: offline");
+    const { board, base, runner, dispatcher } = setup([card("1")], config(), { log: { ...silent, error: (message: string) => errors.push(message) } });
+    base.failure = new Error("could not fetch the base branch origin/main: offline");
 
     await dispatcher.tick();
 
@@ -197,11 +210,20 @@ describe("Dispatcher", () => {
     expect(runner.runs).toHaveLength(0);
     expect(errors).toEqual(["MEN-1: could not fetch the base branch origin/main: offline"]);
 
-    runner.refreshFailure = undefined;
+    base.failure = undefined;
     await dispatcher.tick();
 
     expect(board.card(cardId("1")).state).toBe("In Progress");
     expect(runner.runFor("1").refreshesBefore).toBe(1);
+  });
+
+  it("hands a standalone card's builder its own agent branch, forked from the fetched base", async () => {
+    const { runner, reader, dispatcher } = setup([card("1", { key: "MEN-12" as CardKey })]);
+
+    await dispatcher.tick();
+
+    expect(runner.runFor("1").job).toMatchObject({ branch: "agent/men-12", base: "origin/main" });
+    expect((await reader.readRun("acme/menu/MEN-12/1"))?.run.branch).toBe("agent/men-12");
   });
 
   it("claims a labelled card in a trigger state and starts the rule's agent", async () => {
@@ -970,8 +992,8 @@ describe("Dispatcher status", () => {
   });
 
   it("reports a failing base fetch, and the cards it holds back, until a fetch succeeds", async () => {
-    const { runner, reader, dispatcher } = setup([card("1"), card("2")]);
-    runner.refreshFailure = new Error("could not fetch the base branch origin/main: offline");
+    const { base, reader, dispatcher } = setup([card("1"), card("2")]);
+    base.failure = new Error("could not fetch the base branch origin/main: offline");
 
     await dispatcher.tick();
 
@@ -983,7 +1005,7 @@ describe("Dispatcher status", () => {
       ],
     });
 
-    runner.refreshFailure = undefined;
+    base.failure = undefined;
     await dispatcher.tick();
 
     expect(await reader.readStatus(BOARD_ID)).toMatchObject({

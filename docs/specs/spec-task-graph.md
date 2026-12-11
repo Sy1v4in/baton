@@ -1,6 +1,6 @@
 # Spec: the dispatcher owns a spec's task graph
 
-Status: ready-for-agent (grilled with the user; vocabulary in `CONTEXT.md`, decision in `docs/adr/0009-the-dispatcher-owns-the-spec-task-graph.md`)
+Status: in-progress (grilled with the user; vocabulary in `CONTEXT.md`, decision in `docs/adr/0009-the-dispatcher-owns-the-spec-task-graph.md`)
 
 ## Problem Statement
 
