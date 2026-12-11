@@ -244,7 +244,7 @@ export const linear: BoardModule = {
     return {
       id: `linear:${teamKey}` as BoardId,
       description: `Linear team ${teamKey}`,
-      defaults: { claim: "In Progress", success: "In Review", label: "agent", done: "Done" },
+      defaults: { claim: "In Progress", success: "In Review", label: "agent", done: "Done", backlog: "Backlog" },
       // Linear links a pull request to the issue whose identifier follows a magic word such as "Part of".
       cardReference: (card) => card.key,
       async open(repoPath) {

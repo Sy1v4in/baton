@@ -19,6 +19,7 @@ describe("loadConfig", () => {
     expect(config.dispatcher.rules[0]).toMatchObject({ claim: "In Progress", success: "In Review" });
     expect(config.dispatcher.label).toBe("agent");
     expect(config.dispatcher.doneState).toBe("Done");
+    expect(config.dispatcher.backlogState).toBe("Backlog");
     expect(config.dispatcher.autopilotLabel).toBe("autopilot");
     expect(config.pollIntervalMs).toBe(30_000);
     expect(config.baseBranch).toBe("main");
@@ -112,6 +113,7 @@ describe("loadConfig with a GitHub board", () => {
       failure: "Blocked",
     });
     expect(config.dispatcher.doneState).toBe("Done");
+    expect(config.dispatcher.backlogState).toBe("Backlog");
   });
 
   it("honours AGENT_LABEL over the board default", () => {
