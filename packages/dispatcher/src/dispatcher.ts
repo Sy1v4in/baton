@@ -15,7 +15,7 @@ import {
   runPath,
 } from "@baton/dispatcher-records";
 import type { BaseRef } from "./base.ts";
-import type { Board, Card, CardId, CardListing, IgnoredCard } from "./board.ts";
+import type { Board, Card, CardId, CardListing, IgnoredCard, Parent } from "./board.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
 
 /** The ignored reasons only the dispatcher can judge: the board knows nothing of them. */
@@ -138,6 +138,11 @@ type RunningJob = Omit<AgentJob, "run"> & {
   finishing: boolean;
   /** Set once a sub-card's spec was seen delegated in its claim state: only then can it stop being delegated. */
   specSeenDelegated?: boolean;
+  /**
+   * The integration branch a sub-card under autopilot lands on, fixed at its claim and kept until its run ends: absent
+   * for any other card, which is published like a standalone card.
+   */
+  landsOn?: string;
   done: Promise<void>;
   /** The run's records; absent when they could not be opened, which never stops the agent. */
   run?: RunHandle;
@@ -261,7 +266,10 @@ export class Dispatcher {
           ignored.push(verdictOn(card, "ignored", { reason: SPEC_WITHOUT_AUTOPILOT }));
           continue;
         }
-        if ((card.hasSubCards || card.parent !== undefined) && (this.publisher === undefined || this.integration === undefined)) {
+        // A sub-card's mode is fixed here, at its claim, by whether its spec carries autopilot now (ADR 0009): under
+        // autopilot it lands on its spec's integration branch, otherwise it is published like a standalone card.
+        const landsOn = card.parent !== undefined && underAutopilot(card.parent) ? integrationBranchOf(card.parent) : undefined;
+        if ((card.hasSubCards || landsOn !== undefined) && (this.publisher === undefined || this.integration === undefined)) {
           ignored.push(verdictOn(card, "ignored", { reason: PUBLISHING_DISABLED }));
           continue;
         }
@@ -292,31 +300,31 @@ export class Dispatcher {
           waiting.push(verdictOn(card, "waiting", { reason: "base fetch failing" }));
           throw error;
         }
-        // A sub-card reaches here only on a publishing repository: it forks from its spec's integration branch,
-        // created when missing and fetched now, and its spec is claimed first, so a failure leaves it waiting.
+        // A sub-card under autopilot reaches here only on a publishing repository: it forks from its spec's
+        // integration branch, created when missing and fetched now. Without autopilot it forks from the base like a
+        // standalone card. Either way its spec is claimed first, so a failure leaves it waiting.
         let base = this.base.ref;
-        if (card.parent !== undefined && this.integration !== undefined) {
-          const integrationBranch = integrationBranchOf(card.parent);
+        if (landsOn !== undefined && this.integration !== undefined) {
           try {
-            await this.integration.ensure(integrationBranch);
-            base = await this.integration.refresh(integrationBranch);
+            await this.integration.ensure(landsOn);
+            base = await this.integration.refresh(landsOn);
           } catch (error) {
             // The integration branch is the sub-card's fetched base (ADR 0009): it waits as any card on a failing fetch.
             waiting.push(verdictOn(card, "waiting", { reason: "base fetch failing" }));
             throw error;
           }
-          if (card.parent.state !== rule.claim && !claimedSpecs.has(card.parent.id)) {
-            try {
-              await this.claimSpec(card.parent, rule);
-              claimedSpecs.add(card.parent.id);
-            } catch (error) {
-              waiting.push(verdictOn(card, "waiting", { reason: `claim failed: ${firstLine(describe(error))}` }));
-              throw error;
-            }
+        }
+        if (card.parent !== undefined && card.parent.state !== rule.claim && !claimedSpecs.has(card.parent.id)) {
+          try {
+            await this.claimSpec(card.parent, rule);
+            claimedSpecs.add(card.parent.id);
+          } catch (error) {
+            waiting.push(verdictOn(card, "waiting", { reason: `claim failed: ${firstLine(describe(error))}` }));
+            throw error;
           }
         }
         try {
-          await this.start(card, rule, target, base);
+          await this.start(card, rule, target, base, landsOn);
         } catch (error) {
           // Still in its trigger state, and retried next tick: it waits, for a board that accepts the claim.
           waiting.push(verdictOn(card, "waiting", { reason: `claim failed: ${firstLine(describe(error))}` }));
@@ -726,13 +734,14 @@ export class Dispatcher {
     return `\n\n[Open the run](${this.dashboardUrl.replace(/\/+$/, "")}${runPath(runId)})`;
   }
 
-  private async start(card: Card, rule: Rule, target: SandboxTarget, base: string): Promise<void> {
+  private async start(card: Card, rule: Rule, target: SandboxTarget, base: string, landsOn: string | undefined): Promise<void> {
     const job: RunningJob = {
       card,
       rule,
       target,
       branch: branchFor(card.key),
       base,
+      landsOn,
       controller: new AbortController(),
       finishing: false,
       done: Promise.resolve(),
@@ -809,10 +818,11 @@ export class Dispatcher {
       const report = { branch: outcome.branch, commits: outcome.commits, summary: outcome.summary };
       const success = outcome.status === "done";
       const integration = this.integration;
-      if (success && card.parent !== undefined && integration !== undefined) {
-        // A sub-card is integrated, not published: its spec gets the only pull request. A conflicting landing starts an
-        // integrator on the same card, in the same slot and without moving it, until the branch lands or it is blocked.
-        const landed = await this.integrate(job, integration, outcome, integrationBranchOf(card.parent));
+      if (success && job.landsOn !== undefined && integration !== undefined) {
+        // A sub-card under autopilot is integrated, not published: its spec gets the only pull request. A conflicting
+        // landing starts an integrator on the same card, in the same slot and without moving it, until the branch
+        // lands or it is blocked. Any other card, a sub-card without autopilot included, is published below.
+        const landed = await this.integrate(job, integration, outcome, job.landsOn);
         closing = landed.closing;
         await this.commentOnRun(job, landed.comment, landed.label);
         if (landed.move !== false) await this.moveRun(job, landed.next);
@@ -1084,6 +1094,11 @@ function specLabel(spec: Pick<Card, "key">): string {
 
 function branchFor(cardKey: CardKey): string {
   return `agent/${cardKey.toLowerCase()}`;
+}
+
+/** A sub-card is under autopilot when its spec is delegated and chains its sub-cards (ADR 0009). */
+function underAutopilot(spec: Parent): boolean {
+  return spec.delegated && spec.autopilot;
 }
 
 /** A spec's integration branch is the spec's own agent branch: `agent/<spec-key>` (ADR 0009). */
