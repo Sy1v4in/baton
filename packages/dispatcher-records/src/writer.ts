@@ -142,10 +142,15 @@ export class RecordsWriter {
     return closed;
   }
 
+  /** The card's most recent run, or null when none is recorded: a spec's stale claim is judged by its outcome. */
+  async latestRun(repository: Repository, cardKey: CardKey): Promise<RunRecord | null> {
+    const [latest] = await new RecordsReader({ dir: this.dir }).listRuns({ repository, cardKey });
+    return latest ?? null;
+  }
+
   /** The id of the card's most recent run, or null when none is recorded: what a stale-claim comment links to. */
   async latestRunId(repository: Repository, cardKey: CardKey): Promise<RunId | null> {
-    const [latest] = await new RecordsReader({ dir: this.dir }).listRuns({ repository, cardKey });
-    return latest?.id ?? null;
+    return (await this.latestRun(repository, cardKey))?.id ?? null;
   }
 
   /** Opens the card's next run: `<n>` is one more than the highest run already recorded for the card. */

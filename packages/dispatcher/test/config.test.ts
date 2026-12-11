@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.ts";
 
@@ -16,13 +17,29 @@ describe("loadConfig", () => {
     expect(config.board.id).toBe("linear:MEN");
     expect(config.board.description).toBe("Linear team MEN");
     expect(config.dispatcher.rules[0]).toMatchObject({ claim: "In Progress", success: "In Review" });
-    expect(config.dispatcher.label).toBe("agent");
-    expect(config.dispatcher.rules[0]?.promptByLabel).toMatchObject({
-      spec: expect.stringContaining("spec.md"),
-      task: expect.stringContaining("task.md"),
-    });
+    expect(config.board.labels).toEqual({ delegated: "agent", autopilot: "autopilot", cloud: "agent:cloud" });
+    expect(config.dispatcher.doneState).toBe("Done");
+    expect(config.dispatcher.backlogState).toBe("Backlog");
+    expect(config.dispatcher).not.toHaveProperty("label");
     expect(config.pollIntervalMs).toBe(30_000);
     expect(config.baseBranch).toBe("main");
+  });
+
+  it("reads the board's autopilot and cloud labels from AUTOPILOT_LABEL and CLOUD_LABEL", () => {
+    expect(loadConfig({ ...required, AUTOPILOT_LABEL: "chain", CLOUD_LABEL: "remote" }).board.labels).toEqual({
+      delegated: "agent",
+      autopilot: "chain",
+      cloud: "remote",
+    });
+  });
+
+  it("gives the builder one prompt, driving /implement, for every card", () => {
+    const builder = loadConfig(required).dispatcher.rules[0];
+
+    expect(builder).not.toHaveProperty("promptByLabel");
+    const prompt = readFileSync(builder?.promptFile ?? "", "utf8");
+    expect(prompt).toContain("`/implement` skill");
+    expect(prompt).not.toContain("/implement-spec");
   });
 
   it("forks agent branches from the BASE_BRANCH it is given", () => {
@@ -92,17 +109,15 @@ describe("loadConfig with a GitHub board", () => {
 
     expect(config.board.id).toBe("github:Sy1v4in/projects/1");
     expect(config.board.description).toBe("GitHub project #1 on Sy1v4in/psst");
-    expect(config.dispatcher.label).toBe("ready-for-agent");
+    expect(config.board.labels.delegated).toBe("ready-for-agent");
     expect(config.dispatcher.rules[0]).toMatchObject({
       trigger: "Ready",
       claim: "In progress",
       success: "In review",
       failure: "Blocked",
     });
-    expect(config.dispatcher.rules[0]?.promptByLabel).toMatchObject({
-      spec: expect.stringContaining("spec.md"),
-      task: expect.stringContaining("task.md"),
-    });
+    expect(config.dispatcher.doneState).toBe("Done");
+    expect(config.dispatcher.backlogState).toBe("Backlog");
   });
 
   it("honours AGENT_LABEL over the board default", () => {
@@ -117,7 +132,7 @@ describe("loadConfig with a GitHub board", () => {
       ...access,
     });
 
-    expect(config.dispatcher.label).toBe("custom");
+    expect(config.board.labels.delegated).toBe("custom");
   });
 
   it("rejects an unknown board choice", () => {

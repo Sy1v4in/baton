@@ -15,4 +15,4 @@ Once done, use /code-review to review the work.
 
 Commit your work to the current branch.
 
-Report done with the branch and commits; the host pushes the branch and opens the pull request.
+Report done with a summary of the work; the host pushes the current branch and opens the pull request.

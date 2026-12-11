@@ -5,8 +5,9 @@ import type { AgentProvider, AgentStreamEvent, LoggingOption, run, SandboxProvid
 import { RecordsReader, RecordsWriter, type BoardId, type CardKey, type Repository, type RunHandle } from "@baton/dispatcher-records";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Card, CardId } from "../src/board.ts";
+import type { AgentJob } from "../src/dispatcher.ts";
 import type { Harness, HarnessJob, SandboxExtras, ToolCall } from "../src/harnesses/harness.ts";
-import { promptFor, SandcastleRunner, type SandboxFactories } from "../src/runner.ts";
+import { SandcastleRunner, type SandboxFactories } from "../src/runner.ts";
 import type { Rule } from "../src/rules.ts";
 
 const rule: Rule = {
@@ -18,22 +19,11 @@ const rule: Rule = {
   promptFile: "builder.md",
   model: "sonnet",
   harness: "claude",
-  promptByLabel: { spec: "spec.md", task: "task.md" },
 };
 
-describe("promptFor", () => {
-  it("picks the prompt mapped to a card label", () => {
-    expect(promptFor(rule, ["ready-for-agent", "task"])).toBe("task.md");
-    expect(promptFor(rule, ["spec"])).toBe("spec.md");
-  });
-
-  it("falls back to the rule prompt when no label matches or nothing is mapped", () => {
-    expect(promptFor(rule, ["ready-for-agent"])).toBe("builder.md");
-    expect(promptFor({ ...rule, promptByLabel: undefined }, ["task"])).toBe("builder.md");
-  });
-});
-
-const card: Card = { id: "1" as CardId, key: "MEN-7" as CardKey, repository: "acme/menu" as Repository, title: "Do it", description: "", state: "Ready", labels: [] };
+const card: Card = { id: "1" as CardId, key: "MEN-7" as CardKey, repository: "acme/menu" as Repository, title: "Do it", description: "", state: "Ready", delegated: true, autopilot: false, target: "local", blockedBy: [], hasSubCards: false };
+/** The branch and base the dispatcher hands a standalone card's builder. */
+const job: AgentJob = { card, rule, target: "local", branch: "agent/men-7", base: "origin/main" };
 const scratch: string[] = [];
 
 afterEach(async () => {
@@ -111,12 +101,6 @@ async function harnessed(
   }) as unknown as typeof run;
   const runner = new SandcastleRunner({
     repoPath: "/repo",
-    base: {
-      ref: "origin/main",
-      refresh: async () => {
-        events.push("base refreshed");
-      },
-    },
     harnesses: { claude: harness },
     sandboxes: { local, cloud: local },
     skillsPath: await skillsRoot(),
@@ -129,7 +113,7 @@ describe("SandcastleRunner", () => {
   it("prepares the harness, opens the sandbox with what it staged, and runs the agent it builds from the sandbox env", async () => {
     const wired = await harnessed();
 
-    const outcome = await wired.runner.run({ card, rule, target: "local" }, new AbortController().signal);
+    const outcome = await wired.runner.run(job, new AbortController().signal);
 
     expect(outcome).toEqual({ status: "done", summary: "ok", branch: "agent/men-7", commits: ["abc"] });
     expect(wired.jobs[0]).toEqual({
@@ -150,32 +134,65 @@ describe("SandcastleRunner", () => {
     expect(wired.events).toEqual(["prepare", "sandbox", "run", "sandbox disposed", "harness disposed"]);
   });
 
-  it("refreshes the base it forks card branches from", async () => {
+  it("works on the branch and the base the job names, and reports that branch", async () => {
     const wired = await harnessed();
 
-    await wired.runner.refreshBase();
+    const outcome = await wired.runner.run(
+      { ...job, branch: "agent/men-8", base: "origin/agent/men-2" },
+      new AbortController().signal,
+    );
 
-    expect(wired.events).toEqual(["base refreshed"]);
+    expect(outcome.branch).toBe("agent/men-8");
+    expect(wired.jobs[0]?.checkout).toEqual({ path: "/repo", baseRef: "origin/agent/men-2" });
+    expect(wired.runOptions()).toMatchObject({
+      branchStrategy: { type: "branch", branch: "agent/men-8", baseBranch: "origin/agent/men-2" },
+    });
+  });
+
+  it("hands the prompt the card's key, title and description, and the extra values the job's role gives", async () => {
+    const wired = await harnessed();
+
+    await wired.runner.run(
+      { ...job, card: { ...card, title: "Refunds", description: "Refund an order." }, promptArgs: { BASE_BRANCH: "origin/main" } },
+      new AbortController().signal,
+    );
+
+    expect(wired.runOptions()?.promptArgs).toEqual({
+      CARD_KEY: "MEN-7",
+      CARD_TITLE: "Refunds",
+      CARD_DESCRIPTION: "Refund an order.",
+      BASE_BRANCH: "origin/main",
+    });
+  });
+
+  it("runs the rule's prompt whatever the card's needs", async () => {
+    for (const needs of [{ autopilot: true }, { delegated: false }, {}]) {
+      const wired = await harnessed();
+
+      await wired.runner.run({ ...job, card: { ...card, ...needs } }, new AbortController().signal);
+
+      expect(wired.runOptions()).toMatchObject({ promptFile: "builder.md" });
+    }
   });
 
   it("disposes of the sandbox and the staging when the agent fails", async () => {
     const wired = await harnessed({ failRun: true });
 
-    await expect(wired.runner.run({ card, rule, target: "local" }, new AbortController().signal)).rejects.toThrow("agent crashed");
+    await expect(wired.runner.run(job, new AbortController().signal)).rejects.toThrow("agent crashed");
     expect(wired.events).toEqual(["prepare", "sandbox", "run", "sandbox disposed", "harness disposed"]);
   });
 
   it("disposes of the staging when the sandbox cannot be created", async () => {
     const wired = await harnessed({ failSandbox: true });
 
-    await expect(wired.runner.run({ card, rule, target: "local" }, new AbortController().signal)).rejects.toThrow("no sandbox");
+    await expect(wired.runner.run(job, new AbortController().signal)).rejects.toThrow("no sandbox");
     expect(wired.events).toEqual(["prepare", "sandbox", "harness disposed"]);
   });
 
   it("refuses a sandbox target the harness does not run on, before staging anything", async () => {
     const wired = await harnessed();
 
-    await expect(wired.runner.run({ card, rule, target: "cloud" }, new AbortController().signal)).rejects.toThrow(
+    await expect(wired.runner.run({ ...job, target: "cloud" }, new AbortController().signal)).rejects.toThrow(
       'harness "claude" is not supported in the cloud sandbox (it runs on: local)',
     );
     expect(wired.events).toEqual([]);
@@ -193,7 +210,7 @@ describe("SandcastleRunner", () => {
     const wired = await harnessed();
 
     await expect(
-      wired.runner.run({ card, rule: { ...rule, harness: "pi" }, target: "local" }, new AbortController().signal),
+      wired.runner.run({ ...job, rule: { ...rule, harness: "pi" } }, new AbortController().signal),
     ).rejects.toThrow('harness "pi" is not configured');
   });
 });
@@ -234,7 +251,7 @@ describe("SandcastleRunner and the run's records", () => {
       ],
     });
 
-    await wired.runner.run({ card, rule, target: "local", run }, new AbortController().signal);
+    await wired.runner.run({ ...job, run }, new AbortController().signal);
 
     expect(await timelineOf(reader, run)).toEqual([
       'agent raw: {"type":"system"}',
@@ -254,7 +271,7 @@ describe("SandcastleRunner and the run's records", () => {
       ],
     });
 
-    await wired.runner.run({ card, rule, target: "local", run }, new AbortController().signal);
+    await wired.runner.run({ ...job, run }, new AbortController().signal);
 
     expect(await timelineOf(reader, run)).toEqual([
       "agent raw: READ_AND_EDIT",
@@ -269,7 +286,7 @@ describe("SandcastleRunner and the run's records", () => {
     const { run } = await openRun();
     const wired = await harnessed();
 
-    await wired.runner.run({ card, rule, target: "local", run }, new AbortController().signal);
+    await wired.runner.run({ ...job, run }, new AbortController().signal);
 
     const logging = wired.runOptions()?.logging as LoggingOption;
     expect(logging.type).toBe("file");
@@ -280,7 +297,7 @@ describe("SandcastleRunner and the run's records", () => {
     const { run } = await openRun();
     const wired = await harnessed();
 
-    await wired.runner.run({ card, rule, target: "local", run }, new AbortController().signal);
+    await wired.runner.run({ ...job, run }, new AbortController().signal);
 
     expect(wired.jobs[0]?.transcriptDir).toBe(run.transcriptDir);
     expect(dirname(run.transcriptDir)).toBe(run.dir);
@@ -289,7 +306,7 @@ describe("SandcastleRunner and the run's records", () => {
   it("leaves the harness's session store alone for a run that is not recorded", async () => {
     const wired = await harnessed();
 
-    await wired.runner.run({ card, rule, target: "local" }, new AbortController().signal);
+    await wired.runner.run(job, new AbortController().signal);
 
     expect(wired.jobs[0]).not.toHaveProperty("transcriptDir");
   });
@@ -298,7 +315,7 @@ describe("SandcastleRunner and the run's records", () => {
     const { run, reader } = await openRun();
     const wired = await harnessed({ failRun: true, stream: [{ type: "text", message: "Giving up.", iteration: 1, timestamp: at }] });
 
-    await expect(wired.runner.run({ card, rule, target: "local", run }, new AbortController().signal)).rejects.toThrow("agent crashed");
+    await expect(wired.runner.run({ ...job, run }, new AbortController().signal)).rejects.toThrow("agent crashed");
 
     expect(await timelineOf(reader, run)).toEqual(["agent text: Giving up."]);
   });
@@ -320,7 +337,7 @@ describe("SandcastleRunner and the run's records", () => {
       ],
     });
 
-    await wired.runner.run({ card, rule, target: "local", run }, new AbortController().signal);
+    await wired.runner.run({ ...job, run }, new AbortController().signal);
 
     expect(await timelineOf(reader, run)).toEqual([
       "agent text: My token is [redacted], for claude-sonnet-4-5 at https://gateway.example/v1.",

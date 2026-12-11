@@ -63,8 +63,6 @@ function defaultRules(states: ConfiguredBoard["defaults"], model: string, harnes
     success: states.success,
     failure: "Blocked",
     promptFile: promptPath("builder"),
-    // Spec cards implement the whole spec, task cards a single ticket; both delegate to the mounted skills.
-    promptByLabel: { spec: promptPath("spec"), task: promptPath("task") },
     model,
     harness,
   };
@@ -93,9 +91,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     harnesses: harnessesFor(env, rules, access),
     dispatcher: {
       rules,
-      label: env.AGENT_LABEL ?? board.defaults.label,
-      cloudLabel: env.CLOUD_LABEL ?? "agent:cloud",
       maxConcurrent: positiveInt(env, "MAX_CONCURRENT", 2),
+      doneState: board.defaults.done,
+      backlogState: board.defaults.backlog,
     },
   };
 }

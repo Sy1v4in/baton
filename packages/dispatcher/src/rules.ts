@@ -10,9 +10,8 @@ export type Rule = {
   claim: string;
   success: string;
   failure: string;
+  /** The role's prompt, the same for every card whatever its needs. */
   promptFile: string;
-  /** Cards whose labels match a key run that prompt instead; `promptFile` stays the fallback. */
-  promptByLabel?: Record<string, string>;
   model: string;
   /** The harness the rule runs on, resolved from AGENT_HARNESS at load time. */
   harness: HarnessName;
@@ -20,11 +19,11 @@ export type Rule = {
 
 export type DispatcherConfig = {
   rules: Rule[];
-  /** Only cards with this label are handled, so agents never pick up a team's regular work. */
-  label?: string;
-  /** Cards with this label run in the cloud sandbox instead of the local one. */
-  cloudLabel: string;
   maxConcurrent: number;
+  /** The name of the board's done state: every state a blocker must reach before a card can start. */
+  doneState: string;
+  /** The name of the board's backlog state: the only state autopilot promotes a spec's sub-cards from. */
+  backlogState: string;
 };
 
 /**
@@ -41,6 +40,8 @@ export function validateConfig(config: DispatcherConfig, boardStates: string[]):
   if (!Number.isInteger(config.maxConcurrent) || config.maxConcurrent < 1) {
     problems.push(`maxConcurrent must be a positive integer, got ${config.maxConcurrent}`);
   }
+  if (!known.has(config.doneState)) problems.push(`the board has no done state "${config.doneState}"`);
+  if (!known.has(config.backlogState)) problems.push(`the board has no backlog state "${config.backlogState}"`);
 
   for (const rule of config.rules) {
     for (const state of [rule.trigger, rule.claim, rule.success, rule.failure]) {
