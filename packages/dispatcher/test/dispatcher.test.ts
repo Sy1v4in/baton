@@ -2641,6 +2641,27 @@ describe("Stopping a spec", () => {
     });
   });
 
+  it("never stops a sub-card's agent when its spec is delegated only after the sub-card's claim, then leaves the claim state", async () => {
+    const { publisher, integration } = publishing();
+    const { board, runner, dispatcher } = setup(specNotDelegated("In Progress", backlogSubCard("1", { state: "Ready" })), config(), {
+      publisher,
+      integration,
+    });
+    await dispatcher.tick();
+
+    board.add({ ...board.card(cardId("9")), labels: ["agent", "autopilot"] });
+    await dispatcher.tick();
+    await board.moveCard(cardId("9"), "Backlog");
+    await dispatcher.tick();
+
+    expect(runner.runFor("1").signal.aborted).toBe(false);
+    runner.runFor("1").finish(outcome("done"));
+    await dispatcher.idle();
+    expect(integration.calls).toEqual([]);
+    expect(publisher.calls.map((call) => call.card.id)).toEqual(["1"]);
+    expect(board.card(cardId("1")).state).toBe("In Review");
+  });
+
   it("never stops a sub-card's agent when its spec that is not delegated leaves the claim state", async () => {
     const { publisher, integration } = publishing();
     const { board, runner, dispatcher } = setup(specNotDelegated("In Progress", backlogSubCard("1", { state: "Ready" })), config(), {
