@@ -9,17 +9,17 @@ import { cardKeySchema, parseRunId, repositorySchema, type BoardId, type CardKey
  * ```
  * runs/<owner>/<repo>/<card-key>/<n>/run.json        metadata, rewritten on open and close
  * runs/<owner>/<repo>/<card-key>/<n>/timeline.jsonl  one event per line, append-only
- * runs/<owner>/<repo>/<card-key>/<n>/sandcastle.log   Sandcastle's own log of the run, redacted at close
+ * runs/<owner>/<repo>/<card-key>/<n>/runner.log      the agent runner's own log of the run, redacted at close
  * runs/<owner>/<repo>/<card-key>/<n>/transcript/      the harness's session store for the run, redacted at close
  * status/<board-id>.json                             one board's dispatcher status, rewritten every tick
  * ```
  *
- * The transcript directory is laid out by the harness's session store (Sandcastle's), not by the records:
+ * The transcript directory is laid out by the harness's session store, not by the records:
  * the session file sits at `<encoded cwd>/<session>.jsonl`, Claude Code's subagent sessions deeper down.
  */
 export const RUN_FILE = "run.json";
 export const TIMELINE_FILE = "timeline.jsonl";
-export const SANDCASTLE_LOG_FILE = "sandcastle.log";
+export const RUNNER_LOG_FILE = "runner.log";
 export const TRANSCRIPT_DIR = "transcript";
 
 export function statusDir(root: string): string {

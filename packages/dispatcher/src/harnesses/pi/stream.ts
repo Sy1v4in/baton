@@ -2,8 +2,8 @@ import { z } from "zod";
 import type { ToolCall } from "../harness.ts";
 import { parseJson } from "../staging.ts";
 
-type FileTool = {
-  /** The name the timeline shows, capitalised like the `Bash` Sandcastle types for pi's `bash`. */
+type Tool = {
+  /** The name the timeline shows, capitalised like Claude Code's. */
   tool: string;
   /** The argument the timeline shows. */
   field: string;
@@ -11,11 +11,9 @@ type FileTool = {
   fallback?: string;
 };
 
-/**
- * pi's built-in file tools, by the name pi gives them. `bash`, the only one Sandcastle types, is left out, so it
- * is not recorded twice.
- */
-const FILE_TOOLS = new Map<string, FileTool>([
+/** pi's built-in tools, by the name pi gives them. */
+const TOOLS = new Map<string, Tool>([
+  ["bash", { tool: "Bash", field: "command" }],
   ["read", { tool: "Read", field: "path" }],
   ["edit", { tool: "Edit", field: "path" }],
   ["write", { tool: "Write", field: "path" }],
@@ -31,11 +29,11 @@ const toolStartSchema = z.object({
   args: z.record(z.string(), z.unknown()),
 });
 
-/** The file tool calls in one line of pi's `--mode json` output: a `tool_execution_start` event. */
+/** The tool calls in one line of pi's `--mode json` output: a `tool_execution_start` event. */
 export function parsePiLine(line: string): ToolCall[] {
   const event = toolStartSchema.safeParse(parseJson(line));
   if (!event.success) return [];
-  const known = FILE_TOOLS.get(event.data.toolName);
+  const known = TOOLS.get(event.data.toolName);
   if (!known) return [];
   const text = event.data.args[known.field] ?? known.fallback;
   return typeof text === "string" ? [{ tool: known.tool, text }] : [];

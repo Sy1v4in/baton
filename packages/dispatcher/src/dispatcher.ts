@@ -30,9 +30,9 @@ import {
 
 /**
  * Where a running agent's activity goes: its run's timeline (agent events), the values to redact from it, and,
- * inside the run's directory, the file Sandcastle logs to and the directory its transcript is captured into.
+ * inside the run's directory, the file the agent runner logs to and the directory its transcript is captured into.
  */
-export type RunSink = Pick<RunHandle, "append" | "addSecrets" | "sandcastleLog" | "transcriptDir">;
+export type RunSink = Pick<RunHandle, "append" | "addSecrets" | "runnerLog" | "transcriptDir">;
 
 export type AgentJob = {
   card: Card;
