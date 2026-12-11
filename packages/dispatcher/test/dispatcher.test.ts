@@ -1476,6 +1476,20 @@ describe("Sub-card on its spec's integration branch", () => {
     expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1"]);
   });
 
+  it("claims a Ready spec once in a tick that also claims one of its sub-cards, whichever the board lists first", async () => {
+    const spec = card("9", { hasSubCards: true, labels: ["agent", "autopilot"] });
+    const readySubCard = subCard("1", { parent: { id: cardId("9"), key: "MEN-9" as CardKey, state: "Ready" } });
+    for (const listed of [[spec, readySubCard], [readySubCard, spec]]) {
+      const { board, runner, dispatcher } = setup(listed, config(), publishing());
+
+      await dispatcher.tick();
+
+      expect(board.card(cardId("9")).state).toBe("In Progress");
+      expect(board.comments.filter((comment) => comment.cardId === "9")).toHaveLength(1);
+      expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1"]);
+    }
+  });
+
   it("leaves a spec already in its claim state where it is", async () => {
     const { publisher, integration } = publishing();
     const { board, dispatcher } = setup(specWith("In Progress", subCard("1", { parent: { id: cardId("9"), key: "MEN-9" as CardKey, state: "In Progress" } })), config(), {

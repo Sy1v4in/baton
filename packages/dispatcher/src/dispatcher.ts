@@ -1,10 +1,8 @@
 import { fileURLToPath } from "node:url";
 import {
   type BoardId,
-  type CardKey,
   type CardVerdict,
   type DispatcherStatus,
-  type IgnoredReason,
   type NewEvent,
   type NewStatus,
   type RecordsWriter,
@@ -15,15 +13,20 @@ import {
   runPath,
 } from "@baton/dispatcher-records";
 import type { BaseRef } from "./base.ts";
-import type { Board, Card, CardId, CardListing, IgnoredCard, Parent } from "./board.ts";
+import type { Board, Card, CardId, CardListing, IgnoredCard } from "./board.ts";
+import { branchFor, integrationBranchOf } from "./branches.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "./rules.ts";
-
-/** The ignored reasons only the dispatcher can judge: the board knows nothing of them. */
-const UNSUPPORTED_TARGET = "sandbox target not supported by the rule's harness" satisfies IgnoredReason;
-const OPEN_BLOCKER = "open blocker" satisfies IgnoredReason;
-const NESTED_SPEC = "nested spec" satisfies IgnoredReason;
-const SPEC_WITHOUT_AUTOPILOT = "spec without autopilot" satisfies IgnoredReason;
-const PUBLISHING_DISABLED = "publishing disabled" satisfies IgnoredReason;
+import {
+  type BaseFetch,
+  type Decider,
+  hasOpenBlocker,
+  type StartFailure,
+  type TickCommand,
+  type TickEvent,
+  tickDecider,
+  type TickState,
+  verdictOn,
+} from "./tick.ts";
 
 /**
  * Where a running agent's activity goes: its run's timeline (agent events), the values to redact from it, and,
@@ -167,8 +170,7 @@ export class Dispatcher {
   private baseFetch: DispatcherStatus["baseFetch"] = "ok";
   /** The latest of the polls failing in a row; cleared by the next successful poll. */
   private pollFailure: DispatcherStatus["lastPollFailure"];
-  private readonly ruleByTrigger: Map<string, Rule>;
-  private readonly ruleByClaim: Map<string, Rule>;
+  private readonly decider: Decider<TickState, TickCommand, TickEvent>;
   private readonly triggerStates: string[];
   private readonly claimStates: string[];
   private readonly board: Board;
@@ -197,163 +199,154 @@ export class Dispatcher {
     this.publisher = options.publisher;
     this.integration = options.integration;
     this.log = options.log ?? console;
-    this.ruleByTrigger = new Map(config.rules.map((rule) => [rule.trigger, rule]));
-    this.ruleByClaim = new Map(config.rules.map((rule) => [rule.claim, rule]));
-    this.triggerStates = [...this.ruleByTrigger.keys()];
-    this.claimStates = [...this.ruleByClaim.keys()];
+    this.triggerStates = config.rules.map((rule) => rule.trigger);
+    this.claimStates = config.rules.map((rule) => rule.claim);
+    this.decider = tickDecider({
+      rules: config.rules,
+      doneState: config.doneState,
+      publishes: this.publisher !== undefined && this.integration !== undefined,
+      supports: (rule, target) => runner.supports(rule, target),
+    });
   }
 
+  /**
+   * One tick: every listed card is a command to the tick's decider, whose events are carried out here, and what the
+   * board and git answered goes back to it as the next command, until nothing is left to carry out for that card.
+   */
   async tick(): Promise<void> {
-    let listing: CardListing;
+    const listing = await this.poll();
+    this.cancelMovedCards(listing);
+    const { decide, evolve } = this.decider;
+    let state = this.decider.initialState();
+    for (const card of [...listing.ignored, ...listing.cards]) {
+      const freeSlots = this.config.maxConcurrent - this.running.size;
+      let command: TickCommand | undefined = { type: "Triage", card, running: this.running.has(card.id), freeSlots };
+      while (command) {
+        const events = decide(command, state);
+        state = events.reduce(evolve, state);
+        command = await this.carryOut(events);
+      }
+    }
+    // An idle tick keeps reporting the latest fetch.
+    if (state.baseFetch.status !== "untried") this.baseFetch = state.baseFetch.status;
+    await this.writeStatus([...state.waiting, ...state.ignored]);
+  }
+
+  /** Lists the watched cards. A failed poll still says the dispatcher is alive, and why nothing moves, then throws. */
+  private async poll(): Promise<CardListing> {
     try {
-      listing = await this.board.listCards({
+      const listing = await this.board.listCards({
         triggerStates: this.triggerStates,
         claimStates: this.claimStates,
         running: this.runningCardsAndTheirSpecs(),
       });
+      this.pollFailure = undefined;
+      return listing;
     } catch (error) {
-      // The status still says the dispatcher is alive, and why nothing moves; the caller reports the failure.
       const count = (this.pollFailure?.count ?? 0) + 1;
       this.pollFailure = { message: describe(error), count, at: new Date().toISOString() };
       await this.writeStatus([]);
       throw error;
     }
-    this.pollFailure = undefined;
-    const { cards } = listing;
-    this.cancelMovedCards(listing);
-
-    // Shared by every start of this tick and every finished spec it weighs, and only made when one happens: an idle
-    // tick never reaches the remote.
-    let baseRefreshed: Promise<void> | undefined;
-    const refreshBaseOnce = () => (baseRefreshed ??= this.refreshBase());
-    // The specs this tick moved to their claim state: the listing still shows them where they were.
-    const claimedSpecs = new Set<CardId>();
-    const waiting: CardVerdict[] = [];
-    const ignored: CardVerdict[] = listing.ignored
-      // A running card the board now ignores is being stopped: it stays a running card until its agent is gone.
-      .filter((card) => !this.running.has(card.id))
-      .map((card) => verdictOn(card, "ignored", { reason: card.reason }));
-    for (const card of cards) {
-      if (this.running.has(card.id)) continue;
-      try {
-        const claimedBy = this.ruleByClaim.get(card.state);
-        if (claimedBy) {
-          if (!card.hasSubCards) {
-            await this.staleClaim(card, claimedBy);
-            continue;
-          }
-          // A spec in its claim state is reconciled every tick: with autopilot its frontier is promoted, it stays
-          // live while any sub-card is not done, and once every sub-card is done and no closing run is alive, it moves
-          // to Done when nothing is left to deliver, or closing starts. Unless, with work to deliver, the spec's latest
-          // closing run was interrupted: then it is a stale claim, moved to Blocked.
-          try {
-            await this.reconcileSpec(card, claimedBy, refreshBaseOnce);
-          } catch (error) {
-            this.log.error(`${card.key}: ${describe(error)}`);
-          }
-          continue;
-        }
-        const rule = this.ruleByTrigger.get(card.state);
-        if (!rule) continue;
-        // Judged after the board's own conditions: a card in a trigger state whose blocker is not the board's done
-        // state is an ignored card, and is claimed on the first tick after its last blocker reaches that state.
-        if (this.hasOpenBlocker(card)) {
-          ignored.push(verdictOn(card, "ignored", { reason: OPEN_BLOCKER }));
-          continue;
-        }
-        // The structure the board reports, judged here in one place: a sub-card with sub-cards is a nested spec,
-        // a spec in a trigger state without autopilot waits for a human to switch it on, and a spec or sub-card
-        // whose repository does not publish can never land its work.
-        if (card.parent !== undefined && card.hasSubCards) {
-          ignored.push(verdictOn(card, "ignored", { reason: NESTED_SPEC }));
-          continue;
-        }
-        if (card.hasSubCards && !card.autopilot) {
-          ignored.push(verdictOn(card, "ignored", { reason: SPEC_WITHOUT_AUTOPILOT }));
-          continue;
-        }
-        // A sub-card's mode is fixed here, at its claim, by whether its spec carries autopilot now (ADR 0009): under
-        // autopilot it lands on its spec's integration branch, otherwise it is published like a standalone card.
-        const landsOn = card.parent !== undefined && underAutopilot(card.parent) ? integrationBranchOf(card.parent) : undefined;
-        if ((card.hasSubCards || landsOn !== undefined) && (this.publisher === undefined || this.integration === undefined)) {
-          ignored.push(verdictOn(card, "ignored", { reason: PUBLISHING_DISABLED }));
-          continue;
-        }
-        if (card.hasSubCards) {
-          // A spec with autopilot is claimed into its claim state: no ownership markers, no builder, a comment.
-          try {
-            await this.claimSpec(card, rule);
-          } catch (error) {
-            waiting.push(verdictOn(card, "waiting", { reason: `claim failed: ${firstLine(describe(error))}` }));
-            throw error;
-          }
-          continue;
-        }
-        const { target } = card;
-        // Checked before the claim: a run that cannot start must leave the card where the human can fix it.
-        if (!this.runner.supports(rule, target)) {
-          ignored.push(verdictOn(card, "ignored", { reason: UNSUPPORTED_TARGET }));
-          continue;
-        }
-        if (this.running.size >= this.config.maxConcurrent) {
-          waiting.push(verdictOn(card, "waiting", { reason: "no free slot" }));
-          continue;
-        }
-        try {
-          await refreshBaseOnce();
-        } catch (error) {
-          // A failed refresh leaves the card in its trigger state: no agent ever starts on stale code.
-          waiting.push(verdictOn(card, "waiting", { reason: "base fetch failing" }));
-          throw error;
-        }
-        // A sub-card under autopilot reaches here only on a publishing repository: it forks from its spec's
-        // integration branch, created when missing and fetched now. Without autopilot it forks from the base like a
-        // standalone card. Either way its spec, when delegated, is claimed first, so a failure leaves it waiting; a
-        // spec that is not delegated is invisible to the dispatcher and left where it is (ADR 0009).
-        let base = this.base.ref;
-        if (landsOn !== undefined && this.integration !== undefined) {
-          try {
-            await this.integration.ensure(landsOn);
-            base = await this.integration.refresh(landsOn);
-          } catch (error) {
-            // The integration branch is the sub-card's fetched base (ADR 0009): it waits as any card on a failing fetch.
-            waiting.push(verdictOn(card, "waiting", { reason: "base fetch failing" }));
-            throw error;
-          }
-        }
-        if (card.parent?.delegated && card.parent.state !== rule.claim && !claimedSpecs.has(card.parent.id)) {
-          try {
-            await this.claimSpec(card.parent, rule);
-            claimedSpecs.add(card.parent.id);
-          } catch (error) {
-            waiting.push(verdictOn(card, "waiting", { reason: `claim failed: ${firstLine(describe(error))}` }));
-            throw error;
-          }
-        }
-        try {
-          await this.start(card, rule, target, base, landsOn);
-        } catch (error) {
-          // Still in its trigger state, and retried next tick: it waits, for a board that accepts the claim.
-          waiting.push(verdictOn(card, "waiting", { reason: `claim failed: ${firstLine(describe(error))}` }));
-          throw error;
-        }
-      } catch (error) {
-        // One card the board refuses to update must not starve the others; it is retried next tick.
-        this.log.error(`${card.key}: ${describe(error)}`);
-      }
-    }
-    await this.writeStatus([...waiting, ...ignored]);
   }
 
-  /** Refreshes the base and remembers how it went: an idle tick keeps reporting the latest fetch. */
-  private async refreshBase(): Promise<void> {
+  /**
+   * Carries out a tick's events on the board, git and the records, and returns what they answered as the next
+   * command. Never throws: one card the board refuses to update must not starve the others; it is retried next tick.
+   */
+  private async carryOut(events: TickEvent[]): Promise<TickCommand | undefined> {
+    let next: TickCommand | undefined;
+    for (const event of events) {
+      switch (event.type) {
+        case "CardWaited":
+          if (event.cause !== undefined) this.log.error(`${event.card.key}: ${describe(event.cause)}`);
+          break;
+        case "ClaimFoundStale":
+          try {
+            await this.staleClaim(event.card, event.rule);
+          } catch (error) {
+            this.log.error(`${event.card.key}: ${describe(error)}`);
+          }
+          break;
+        case "SpecReconciliationDue":
+          next = await this.reconcile(event);
+          break;
+        case "SpecClaimRequested":
+          next = await this.claimSpecFromTrigger(event);
+          break;
+        case "RunRequested":
+          next = await this.requestRun(event);
+          break;
+      }
+    }
+    return next;
+  }
+
+  /** Fetches the base the first time this tick needs it; once fetched, or failed, a tick never fetches it again. */
+  private async fetchBase(fetch: BaseFetch): Promise<BaseFetch> {
+    if (fetch.status !== "untried") return fetch;
     try {
       await this.base.refresh();
-      this.baseFetch = "ok";
+      return { status: "ok" };
     } catch (error) {
-      this.baseFetch = "failed";
-      throw error;
+      return { status: "failed", error };
     }
+  }
+
+  private async reconcile({ card, rule, baseFetch }: Extract<TickEvent, { type: "SpecReconciliationDue" }>): Promise<TickCommand> {
+    let fetched = baseFetch;
+    const refreshBase = async () => {
+      fetched = await this.fetchBase(fetched);
+      if (fetched.status === "failed") throw fetched.error;
+    };
+    try {
+      await this.reconcileSpec(card, rule, refreshBase);
+    } catch (error) {
+      this.log.error(`${card.key}: ${describe(error)}`);
+    }
+    return { type: "ReportSpecReconciled", card, baseFetch: fetched };
+  }
+
+  private async claimSpecFromTrigger({ card, rule }: Extract<TickEvent, { type: "SpecClaimRequested" }>): Promise<TickCommand> {
+    try {
+      await this.claimSpec(card, rule);
+      return { type: "ReportSpecClaim", card };
+    } catch (error) {
+      return { type: "ReportSpecClaim", card, failure: { error } };
+    }
+  }
+
+  /**
+   * Starts a requested run, step by step, and reports the step that failed: the base fetched (once per tick), the
+   * integration branch of a sub-card under autopilot, created when missing and fetched now as the ref it forks from,
+   * its delegated spec claimed first, then the card's own claim.
+   */
+  private async requestRun({ card, rule, landsOn, claimSpecFirst, baseFetch }: Extract<TickEvent, { type: "RunRequested" }>): Promise<TickCommand> {
+    const fetched = await this.fetchBase(baseFetch);
+    const report = (failure?: StartFailure, specClaimed?: CardId): TickCommand => ({ type: "ReportStart", card, baseFetch: fetched, specClaimed, failure });
+    if (fetched.status === "failed") return report({ step: "base", error: fetched.error });
+    let base = this.base.ref;
+    if (landsOn !== undefined && this.integration !== undefined) {
+      try {
+        await this.integration.ensure(landsOn);
+        base = await this.integration.refresh(landsOn);
+      } catch (error) {
+        return report({ step: "integration", error });
+      }
+    }
+    if (claimSpecFirst !== undefined) {
+      try {
+        await this.claimSpec(claimSpecFirst, rule);
+      } catch (error) {
+        return report({ step: "spec claim", error });
+      }
+    }
+    try {
+      await this.start(card, rule, card.target, base, landsOn);
+    } catch (error) {
+      return report({ step: "claim", error }, claimSpecFirst?.id);
+    }
+    return report(undefined, claimSpecFirst?.id);
   }
 
   /**
@@ -535,7 +528,7 @@ export class Dispatcher {
   private async promoteFrontier(subCards: Card[], trigger: string): Promise<void> {
     const { backlogState } = this.config;
     const frontier = subCards.filter(
-      (sub) => sub.state === backlogState && sub.delegated && !this.hasOpenBlocker(sub) && !sub.hasSubCards,
+      (sub) => sub.state === backlogState && sub.delegated && !hasOpenBlocker(sub, this.config.doneState) && !sub.hasSubCards,
     );
     for (const sub of frontier) {
       try {
@@ -545,11 +538,6 @@ export class Dispatcher {
         this.log.error(`${sub.key}: could not promote the sub-card: ${describe(error)}`);
       }
     }
-  }
-
-  /** A blocker is open until it reaches the board's done state; a card with one never starts. */
-  private hasOpenBlocker(card: Card): boolean {
-    return card.blockedBy.some((blocker) => blocker.state !== this.config.doneState);
   }
 
   /**
@@ -1123,35 +1111,11 @@ function endedWithoutReport(signal: AbortSignal, error: unknown, who: string): {
     : ({ outcome: "failed", summary: `${who} failed: ${describe(error)}` } as const);
 }
 
-function verdictOn(card: Card, verdict: CardVerdict["verdict"], details: Pick<CardVerdict, "reason" | "runId">): CardVerdict {
-  // A detail left undefined is left out of the status, which is written as JSON.
-  return { repository: card.repository, cardKey: card.key, title: card.title, verdict, ...details };
-}
-
 /** How a stop comment names a spec: by its key, so that a sub-card's comment says which move stopped it. */
 function specLabel(spec: Pick<Card, "key">): string {
   return `spec \`${spec.key}\``;
 }
 
-function branchFor(cardKey: CardKey): string {
-  return `agent/${cardKey.toLowerCase()}`;
-}
-
-/** A sub-card is under autopilot when its spec is delegated and chains its sub-cards (ADR 0009). */
-function underAutopilot(spec: Parent): boolean {
-  return spec.delegated && spec.autopilot;
-}
-
-/** A spec's integration branch is the spec's own agent branch: `agent/<spec-key>` (ADR 0009). */
-function integrationBranchOf(spec: Pick<Card, "key">): string {
-  return branchFor(spec.key);
-}
-
 function describe(value: unknown): string {
   return value instanceof Error ? value.message : String(value);
-}
-
-/** A verdict's reason is one line on a panel: an error's first line says what went wrong. */
-function firstLine(text: string): string {
-  return text.split("\n", 1)[0] ?? "";
 }
