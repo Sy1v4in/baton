@@ -12,8 +12,35 @@ _Avoid_: kanban, tableau (French), project — the board is the abstraction, not
 One work item on the board, targeting one repository; its key is unique only within that repository. On GitHub, only issues of the target repo qualify today — draft items and pull requests are not cards.
 _Avoid_: task, item.
 
+**Spec**:
+A card that has sub-cards. Being a spec is structural, never declared by a label: a spec is planned work, and it is never built as a single unit.
+_Avoid_: epic, parent issue, spec card.
+
+**Sub-card**:
+A card that belongs to a spec — one tracer-bullet slice of it. A card with neither a parent nor sub-cards is built the same way. A sub-card is done once integrated; only its spec gets a pull request.
+_Avoid_: task, ticket, sub-issue (the GitHub and Linear name for the same link).
+
+**Autopilot**:
+The label on a spec that lets the dispatcher chain its sub-cards: while the spec sits in its claim state and carries it, every sub-card that waits in its backlog state, carries the label gate and has no open blocker is moved to `Ready`. Without it, each sub-card starts only when a human switches it on.
+_Avoid_: auto mode, chaining mode.
+
+**Integrator**:
+The agent role that lands a branch on a base and keeps it green: it resolves conflicts, builds and runs the checks. It integrates a sub-card only when the rebase onto its integration branch conflicts, and always closes a spec, after its reviewer, by rebasing its integration branch onto the base branch: it is the last to touch the branch before the pull request.
+_Avoid_: merger, PR agent.
+
+**Blocker**:
+A card that must be `Done` before another card can start, linked by the board's native "blocked by" relation. A card in a trigger state with an open blocker is an ignored card and waits there; a blocker may sit outside the card's spec.
+_Avoid_: dependency, prerequisite.
+
+**Integration branch**:
+The linear branch, kept on the repository's remote, that a spec's sub-cards are built from and rebased onto, without review, until the whole spec goes up as one pull request. People may push to it too; their work is kept.
+_Avoid_: feature branch, spec branch.
+
+**Integrated**:
+A sub-card whose work is rebased onto its spec's integration branch. Integration moves it to `Done`, which is what unblocks the sub-cards it blocks.
+
 **State**:
-The column a card sits in (`Ready`, `In Progress`, `In Review`, `Blocked`, plus a terminal `Done` the dispatcher never moves). On GitHub Projects v2 this is the value of the project's Status single-select field, not the issue's open/closed state.
+The column a card sits in (`Ready`, `In Progress`, `In Review`, `Blocked`, plus a terminal `Done`, which the dispatcher reaches only for an integrated sub-card). On GitHub Projects v2 this is the value of the project's Status single-select field, not the issue's open/closed state.
 _Avoid_: status, colonne, column.
 
 **Dispatcher**:
@@ -24,7 +51,7 @@ _Avoid_: worker, service.
 The mapping `trigger → claim → success/failure` for one agent role (e.g. builder: `Ready` → `In Progress` → `In Review`/`Blocked`). Rules can chain, and ambiguous configurations are rejected at startup.
 
 **Agent role**:
-The named persona behind a rule (`builder`, later a `reviewer`). The agent runs in a sandbox, receives only the card's title and description, and reports a structured `{status, summary}` — it never sees board or GitHub credentials.
+The named persona a run is for: `builder` behind a rule, `reviewer` and `integrator` chained by the dispatcher itself to integrate a sub-card or close a spec. The agent runs in a sandbox, receives only the card's title and description, and reports a structured `{status, summary}` — it never sees board or GitHub credentials.
 _Avoid_: worker.
 
 **Label gate**:
@@ -38,7 +65,7 @@ _Avoid_: eligibility, triage.
 The GitHub issue assignee set by the dispatcher at claim time — the token owner, so claimed work reads as assigned to a real person. Part of the dispatch predicate and one of the two ownership markers.
 
 **Driver**:
-The project custom field naming the agent the card was handed to (`model@harness`, e.g. `sonnet@claude`). Set by the dispatcher at claim time, alongside the assignee; a card with a Driver value is owned and is never re-processed automatically. On Linear, which has no ownership field, the same value surfaces in the "Run started" comment the dispatcher posts on every board at claim time.
+The project custom field naming the agent the card was handed to (`model@harness`, e.g. `sonnet@claude`). Set by the dispatcher at claim time, alongside the assignee; a card with a Driver value is owned and is never re-processed automatically. On Linear, which has no ownership field, the same value surfaces in the "Run started" comment the dispatcher posts on every board at claim time. A spec never gets one: no agent is handed a spec.
 _Avoid_: owner, pilot, responsable (French).
 
 **Ignored card**:
@@ -46,11 +73,11 @@ A card in a trigger state that fails the dispatch predicate; the dispatcher name
 _Avoid_: skipped, filtered, rejected.
 
 **Stale claim**:
-A card found in a claim state with no live agent behind it (dispatcher restart, failed board update). The dispatcher comments and moves it to `Blocked` — it never re-runs the agent. Only a human moving the card back to `Ready` re-dispatches it.
+A card found in a claim state with no live agent behind it (dispatcher restart, failed board update). The dispatcher comments and moves it to `Blocked` — it never re-runs the agent. Only a human moving the card back to `Ready` re-dispatches it. A spec in a claim state is never a stale claim: it stays live while any of its sub-cards is not `Done`.
 _Avoid_: orphan, requeue.
 
 **Run**:
-One agent execution on one card under one rule, from the claim to its run outcome. A card accumulates runs over time: a re-dispatch or a chained rule starts a new one.
+One agent execution on one card for one agent role, from its start to its run outcome. A card accumulates runs over time: a re-dispatch or a chained rule starts a new one, and so does an integration, without moving the card. A spec runs no builder: its activity is the runs of its sub-cards, then the reviewer and integrator runs that close it.
 _Avoid_: session (the harness transcript, only part of a run), job, execution.
 
 **Run outcome**:
