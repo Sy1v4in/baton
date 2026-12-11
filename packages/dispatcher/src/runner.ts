@@ -4,8 +4,7 @@ import { join } from "node:path";
 import { type AgentStreamEvent, Output, run, type SandboxProvider } from "@ai-hero/sandcastle";
 import type { NewEvent } from "@baton/dispatcher-records";
 import { z } from "zod";
-import type { BaseRef } from "./base.ts";
-import { type AgentJob, type AgentOutcome, type AgentRunner, branchFor, type Logger, type RunSink } from "./dispatcher.ts";
+import type { AgentJob, AgentOutcome, AgentRunner, Logger, RunSink } from "./dispatcher.ts";
 import type { Harness, HarnessName, SandboxExtras, ToolCall } from "./harnesses/harness.ts";
 import type { Rule, SandboxTarget } from "./rules.ts";
 import { defaultSkillsPath, loadManifest } from "./skills.ts";
@@ -13,8 +12,6 @@ import { defaultSkillsPath, loadManifest } from "./skills.ts";
 const agentResultSchema = z.object({
   status: z.enum(["done", "blocked"]),
   summary: z.string().min(1),
-  /** The branch holding the work when it is not the default agent/<card-key> (a spec's integration branch). */
-  branch: z.string().min(1).optional(),
 });
 
 /** What one run needs from a sandbox target: the provider, extra agent env, and cleanup once the run is over. */
@@ -24,22 +21,11 @@ export type PreparedSandbox = {
   dispose?: () => Promise<void>;
 };
 
-/** The prompt for a card: the one mapped to one of its labels, else the rule's default. */
-export function promptFor(rule: Rule, labels: string[]): string {
-  for (const label of labels) {
-    const file = rule.promptByLabel?.[label];
-    if (file) return file;
-  }
-  return rule.promptFile;
-}
-
 export type SandboxFactories = Record<SandboxTarget, (extras: SandboxExtras) => Promise<PreparedSandbox>>;
 
 export type SandcastleRunnerOptions = {
-  /** Host checkout the agents work on. Each card gets its own branch and worktree under `.sandcastle/`. */
+  /** Host checkout the agents work on. Each run's branch gets its own worktree under `.sandcastle/`. */
   repoPath: string;
-  /** The ref a card's branch forks from when it does not exist yet. */
-  base: BaseRef;
   /** The configured harnesses, keyed by the name a rule refers to. Each one knows how to reach the model. */
   harnesses: Partial<Record<HarnessName, Harness>>;
   sandboxes: SandboxFactories;
@@ -60,28 +46,23 @@ export class SandcastleRunner implements AgentRunner {
     this.log = options.log ?? console;
   }
 
-  refreshBase(): Promise<void> {
-    return this.options.base.refresh();
-  }
-
   supports(rule: Rule, target: SandboxTarget): boolean {
     return this.options.harnesses[rule.harness]?.sandboxes.includes(target) ?? false;
   }
 
-  async run({ card, rule, target, run: sink }: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
+  async run({ card, rule, target, branch, base, run: sink }: AgentJob, signal: AbortSignal): Promise<AgentOutcome> {
     const harness = this.options.harnesses[rule.harness];
     if (!harness) throw new Error(`harness "${rule.harness}" is not configured`);
     if (!this.supports(rule, target)) {
       throw new Error(`harness "${rule.harness}" is not supported in the ${target} sandbox (it runs on: ${harness.sandboxes.join(", ")})`);
     }
-    const branch = branchFor(card.key);
     const skillsPath = this.options.skillsPath ?? defaultSkillsPath();
     const skills = { pool: join(skillsPath, "pool"), names: await loadManifest(skillsPath, rule.role) };
     // The transcript lands in the run's directory, out of the operator's own harness home.
     const prepared = await harness.prepare({
       rule,
       skills,
-      checkout: { path: this.options.repoPath, baseRef: this.options.base.ref },
+      checkout: { path: this.options.repoPath, baseRef: base },
       ...(sink ? { transcriptDir: sink.transcriptDir } : {}),
     });
     try {
@@ -103,8 +84,8 @@ export class SandcastleRunner implements AgentRunner {
           ...(stream ? { logging: { type: "file", path: stream.logFile, onAgentStreamEvent: (event) => stream.forward(event) } } : {}),
           cwd: this.options.repoPath,
           // An existing branch keeps its history: Sandcastle only uses the base to create a new one.
-          branchStrategy: { type: "branch", branch, baseBranch: this.options.base.ref },
-          promptFile: promptFor(rule, card.labels),
+          branchStrategy: { type: "branch", branch, baseBranch: base },
+          promptFile: rule.promptFile,
           // Prompt arguments are inert text in Sandcastle, so card content cannot inject shell commands.
           promptArgs: {
             CARD_KEY: card.key,
@@ -114,10 +95,7 @@ export class SandcastleRunner implements AgentRunner {
           output: Output.object({ tag: "result", schema: agentResultSchema, maxRetries: 1 }),
           signal,
         });
-        // The agent may report the branch its work lives on (a spec's integration branch);
-        // otherwise the default agent/<card-key> is where the host publishes from.
-        const publishBranch = result.output.branch ?? branch;
-        return { ...result.output, branch: publishBranch, commits: result.commits.map((commit) => commit.sha) };
+        return { ...result.output, branch, commits: result.commits.map((commit) => commit.sha) };
       } finally {
         // The agent's events are on the timeline before the dispatcher records how the run ended.
         await stream?.settled();

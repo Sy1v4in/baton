@@ -63,8 +63,6 @@ function defaultRules(states: ConfiguredBoard["defaults"], model: string, harnes
     success: states.success,
     failure: "Blocked",
     promptFile: promptPath("builder"),
-    // Spec cards implement the whole spec, task cards a single ticket; both delegate to the mounted skills.
-    promptByLabel: { spec: promptPath("spec"), task: promptPath("task") },
     model,
     harness,
   };

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadManifest } from "../src/skills.ts";
+import { defaultSkillsPath, loadManifest } from "../src/skills.ts";
 
 /** A fake skills root: pool/<name>/SKILL.md (+ a sibling file) and one manifest listing "a" and "c". */
 async function fixtureSkills(): Promise<string> {
@@ -40,5 +40,16 @@ describe("skills", () => {
 
     await expect(loadManifest(root, "ghost")).rejects.toThrow("Malformed skills manifest");
     await rm(root, { recursive: true, force: true });
+  });
+
+  it("ships a builder manifest whose every skill is in the pool, without /implement-spec", async () => {
+    const root = defaultSkillsPath();
+
+    const names = await loadManifest(root, "builder");
+
+    expect(names).toContain("implement");
+    expect(names).not.toContain("implement-spec");
+    await Promise.all(names.map((name) => access(join(root, "pool", name, "SKILL.md"))));
+    await expect(access(join(root, "pool", "implement-spec"))).rejects.toThrow();
   });
 });

@@ -22,11 +22,11 @@ const base = remoteBase(config.repoPath, config.baseBranch);
 
 const runner = new SandcastleRunner({
   repoPath: config.repoPath,
-  base,
   harnesses: config.harnesses,
   sandboxes: defaultSandboxes,
 });
 const dispatcher = new Dispatcher(board, runner, config.dispatcher, {
+  base,
   records: new RecordsWriter({ dir: config.recordsDir, secrets: config.secrets }),
   boardId: config.board.id,
   repositories: [repository],
