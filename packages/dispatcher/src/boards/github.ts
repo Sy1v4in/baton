@@ -214,6 +214,7 @@ export class GitHubBoard implements Board {
         if (!issue) continue;
         const state = item.status?.name ?? "";
         stateByIssueId.set(issue.id, state);
+        this.itemIdByIssueId.set(issue.id as CardId, item.id);
         items.push({ item, issue, state });
       }
       cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
@@ -238,7 +239,6 @@ export class GitHubBoard implements Board {
         if (running.has(issue.id as CardId)) departed.push(card);
         continue;
       }
-      this.itemIdByIssueId.set(issue.id as CardId, item.id);
       cards.push(card);
     }
     return { cards, ignored, departed };
@@ -266,7 +266,7 @@ export class GitHubBoard implements Board {
     return toCard(issue, stateByIssueId.get(issue.id) ?? "", stateByIssueId);
   }
 
-  /** Every issue of the project with its Status, the book the reads state their cards and parents with. */
+  /** Every issue of the project with its Status, the book the reads state their cards and parents with; maps each to its item. */
   private async itemStates(): Promise<Map<string, string>> {
     const stateByIssueId = new Map<string, string>();
     let cursor: string | null = null;
@@ -279,7 +279,9 @@ export class GitHubBoard implements Board {
       const page: ItemsPayload["user"]["projectV2"]["items"] = data.user.projectV2.items;
       for (const item of page.nodes) {
         const issue = item.content?.__typename === "Issue" ? item.content : null;
-        if (issue) stateByIssueId.set(issue.id, item.status?.name ?? "");
+        if (!issue) continue;
+        stateByIssueId.set(issue.id, item.status?.name ?? "");
+        this.itemIdByIssueId.set(issue.id as CardId, item.id);
       }
       cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
     } while (cursor !== null);
@@ -322,7 +324,10 @@ export class GitHubBoard implements Board {
     });
   }
 
-  /** Cards are issues: the dispatcher lists the project before acting, so the mapping is always warm. */
+  /**
+   * Cards are issues: every read of the project maps each of its issues to its item, watched or not, so a card the
+   * dispatcher has seen can be moved even when it is not listed (a spec in Backlog, a sub-card autopilot promotes).
+   */
   private async itemId(cardId: CardId): Promise<string> {
     const itemId = this.itemIdByIssueId.get(cardId);
     if (!itemId) throw new Error(`GitHub item for issue ${cardId} is not cached; list the project first`);
