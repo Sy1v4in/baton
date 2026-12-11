@@ -109,7 +109,7 @@ The home page is a control room: one panel per board with the dispatcher's liven
 ### Dispatcher records layout
 
 - Root directory: `RECORDS_DIR`, defaulting to the user's data directory for baton (`~/.local/share/baton`).
-- `runs/<owner>/<repo>/<card-key>/<n>/` holds the run metadata (rewritten on open and close), the timeline (one JSON event per line, append-only), the transcript (the harness session file, redacted) and the Sandcastle log file.
+- `runs/<owner>/<repo>/<card-key>/<n>/` holds the run metadata (rewritten on open and close), the timeline (one JSON event per line, append-only), the transcript (the harness session file, redacted) and the agent runner's log file (`runner.log`).
 - `status/<board-id>.json` holds the dispatcher status for one board, rewritten every tick.
 - Record shapes, trimmed from the prototype's mock data (the zod schemas in dispatcher-records are the reference):
 

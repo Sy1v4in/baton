@@ -172,7 +172,7 @@ describe("a run's transcript", () => {
     const run = await new RecordsWriter({ dir, secrets: [secret] }).openRun(newRun());
     run.addSecrets(["iap-bearer-abcdefgh"]);
     await captureSession(run, "-repo/0b1c.jsonl", `{"text":"${secret} iap-bearer-abcdefgh"}\n`);
-    await writeFile(run.sandcastleLog, `env ${secret}\n`);
+    await writeFile(run.runnerLog, `env ${secret}\n`);
 
     // The next dispatcher process: the run's own handle, and the secrets it added, are gone.
     await new RecordsWriter({ dir, secrets: [secret] }).closeOpenRuns("linear:MEN" as BoardId);
@@ -182,7 +182,7 @@ describe("a run's transcript", () => {
       transcript: null,
     });
     expect(await readRunFile(dir, run.id, "transcript/-repo/0b1c.jsonl")).toBe('{"text":"[redacted] iap-bearer-abcdefgh"}\n');
-    expect(await readRunFile(dir, run.id, "sandcastle.log")).toBe("env [redacted]\n");
+    expect(await readRunFile(dir, run.id, "runner.log")).toBe("env [redacted]\n");
   });
 
   it("is removed rather than kept in clear when it cannot be redacted", async () => {
@@ -197,15 +197,15 @@ describe("a run's transcript", () => {
   });
 });
 
-describe("a run's Sandcastle log", () => {
+describe("a run's runner log", () => {
   it("is redacted when the run closes", async () => {
     const run = await new RecordsWriter({ dir, secrets: ["sk-ant-0123456789"] }).openRun(newRun());
     run.addSecrets(["/tmp/kanban-agent-abc"]);
-    // Sandcastle writes it itself, in clear, while the run goes on.
-    await writeFile(run.sandcastleLog, "env sk-ant-0123456789 in /tmp/kanban-agent-abc\n");
+    // The agent runner writes it itself, in clear, while the run goes on.
+    await writeFile(run.runnerLog, "env sk-ant-0123456789 in /tmp/kanban-agent-abc\n");
 
     await run.close({ outcome: "done" });
 
-    expect(await readRunFile(dir, run.id, "sandcastle.log")).toBe("env [redacted] in [redacted]\n");
+    expect(await readRunFile(dir, run.id, "runner.log")).toBe("env [redacted] in [redacted]\n");
   });
 });

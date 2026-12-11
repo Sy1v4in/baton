@@ -131,7 +131,7 @@ class StreamForwarder {
   }
 
   get logFile(): string {
-    return this.sink.sandcastleLog;
+    return this.sink.runnerLog;
   }
 
   forward(event: AgentStreamEvent): void {

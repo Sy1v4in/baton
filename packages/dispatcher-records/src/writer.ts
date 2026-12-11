@@ -2,7 +2,7 @@ import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/prom
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { entriesOf, isMissing, readOrNull } from "./files.ts";
-import { cardDir, RUN_FILE, runDir, SANDCASTLE_LOG_FILE, statusDir, statusFile, TIMELINE_FILE, TRANSCRIPT_DIR } from "./layout.ts";
+import { cardDir, RUN_FILE, runDir, RUNNER_LOG_FILE, statusDir, statusFile, TIMELINE_FILE, TRANSCRIPT_DIR } from "./layout.ts";
 import { isStale } from "./liveness.ts";
 import { RecordsReader } from "./reader.ts";
 import { Redactor } from "./redaction.ts";
@@ -178,7 +178,7 @@ export class RecordsWriter {
  * still land in order, before anything appended after them and before the closure.
  */
 export class RunHandle {
-  /** The run's own directory, where its other files (transcript, Sandcastle log) belong. */
+  /** The run's own directory, where its other files (transcript, runner log) belong. */
   readonly dir: string;
   private record: RunRecord;
   private readonly redactor: Redactor;
@@ -204,9 +204,9 @@ export class RunHandle {
     return this.record.id;
   }
 
-  /** Where Sandcastle writes its log for this run (its file logging mode). */
-  get sandcastleLog(): string {
-    return join(this.dir, SANDCASTLE_LOG_FILE);
+  /** Where the agent runner writes its own log for this run. */
+  get runnerLog(): string {
+    return join(this.dir, RUNNER_LOG_FILE);
   }
 
   /**
@@ -238,7 +238,7 @@ export class RunHandle {
 
   /**
    * Records the run outcome, after every event appended before. A run closes once. The files the harness and
-   * Sandcastle wrote in the run's directory (transcript, Sandcastle log) are redacted first: a reader takes
+   * the agent runner wrote in the run's directory (transcript, runner log) are redacted first: a reader takes
    * the outcome as the sign they are safe to read.
    */
   async close(closing: RunClosing): Promise<void> {
@@ -280,11 +280,11 @@ async function writeAtomically(file: string, record: unknown): Promise<void> {
 }
 
 /**
- * Redacts, in place, the files others wrote in a run's directory: the Sandcastle log and every file of the
+ * Redacts, in place, the files others wrote in a run's directory: the runner log and every file of the
  * transcript directory. A file that cannot be redacted is removed rather than left in clear.
  */
 async function redactRunFiles(runDir: string, redactor: Redactor): Promise<void> {
-  const files = [join(runDir, SANDCASTLE_LOG_FILE), ...(await filesUnder(join(runDir, TRANSCRIPT_DIR)))];
+  const files = [join(runDir, RUNNER_LOG_FILE), ...(await filesUnder(join(runDir, TRANSCRIPT_DIR)))];
   for (const file of files) {
     try {
       await writeFile(file, redactor.redact(await readFile(file, "utf8")));
