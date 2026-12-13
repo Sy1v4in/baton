@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { ApiRequestError } from "@/api/client";
 import { useTranscript } from "@/api/transcript";
+import { PanelTitlebar } from "@/components/Panel";
+import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 /**
@@ -23,10 +25,10 @@ export function Transcript({ id }: { id: string }) {
     case "available": {
       const lines = state.data.transcript.split("\n").filter((line) => line !== "");
       return (
-        <TranscriptBox>
+        <TranscriptBox count={lines.length}>
           {lines.map((line, index) => (
-            <div key={index} className="flex gap-3">
-              <span className="w-10 shrink-0 text-right text-zinc-600 select-none">{index + 1}</span>
+            <div key={index} className="flex gap-3 rounded px-2 hover:bg-surface-2/50">
+              <span className="w-10 shrink-0 text-right text-dim/70 tabular-nums select-none">{index + 1}</span>
               <span className="min-w-0 break-all whitespace-pre-wrap">{line}</span>
             </div>
           ))}
@@ -36,15 +38,21 @@ export function Transcript({ id }: { id: string }) {
   }
 }
 
-function TranscriptBox({ children, muted, error }: { children: ReactNode; muted?: boolean; error?: boolean }) {
+function TranscriptBox({ children, count, muted, error }: { children: ReactNode; count?: number; muted?: boolean; error?: boolean }) {
   return (
-    <div
-      className={cn(
-        "overflow-x-auto rounded-xl bg-zinc-950 p-3 font-mono text-xs leading-6 ring-1 ring-foreground/10",
-        error ? "text-red-400" : muted ? "text-zinc-500" : "text-zinc-200",
-      )}
-    >
-      {children}
-    </div>
+    <Card className="gap-0 py-0">
+      <PanelTitlebar>
+        <span className="text-foreground">transcript</span>
+        {count !== undefined && <span className="text-dim tabular-nums">{count} entries</span>}
+      </PanelTitlebar>
+      <div
+        className={cn(
+          "overflow-x-auto bg-ink px-2 py-3 font-mono text-xs leading-6",
+          error ? "px-4 text-danger" : muted ? "px-4 text-dim" : "text-foreground/90",
+        )}
+      >
+        {children}
+      </div>
+    </Card>
   );
 }
