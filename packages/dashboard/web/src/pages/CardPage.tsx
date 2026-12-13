@@ -27,20 +27,21 @@ export function CardPage({ repository, cardKey }: { repository: string; cardKey:
     );
   }
   return (
-    <div className="space-y-4">
+    <div className="space-y-8">
       <div>
-        <div className="text-sm text-muted-foreground">
-          <Mono>{`${repository}#${cardKey}`}</Mono>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="eyebrow text-live">card</span>
+          <Mono className="text-dim">{`${repository}#${cardKey}`}</Mono>
           {latest.cardUrl && (
             <>
-              {" · "}
+              <span className="text-dim">·</span>
               <ExternalLink href={latest.cardUrl}>open on board</ExternalLink>
             </>
           )}
         </div>
-        <h1 className="text-xl font-semibold">{latest.cardTitle}</h1>
+        <h1 className="mt-2 text-2xl leading-tight font-semibold sm:text-3xl">{latest.cardTitle}</h1>
       </div>
-      <Card className="py-0">
+      <Card className="gap-0 py-0">
         <RunTable runs={runs} />
       </Card>
     </div>

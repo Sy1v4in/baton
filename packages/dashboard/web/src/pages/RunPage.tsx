@@ -36,13 +36,13 @@ export function RunPage({ id }: { id: string }) {
 function LiveRunView({ id, detail }: { id: string; detail: RunDetail }) {
   const { run, timeline, stream, error } = useLiveRun(id, detail);
   return (
-    <div className="space-y-4">
+    <div className="space-y-8">
       {/* Judged when the page loaded; once the stream brings the run's closure, the badge shows its outcome. */}
       <RunHeader run={run} presumedInterrupted={detail.presumedInterrupted} />
-      <Tabs defaultValue="timeline">
+      <Tabs defaultValue="timeline" className="gap-3">
         <TabsList>
-          <TabsTrigger value="timeline">Timeline</TabsTrigger>
-          <TabsTrigger value="transcript">Transcript</TabsTrigger>
+          <TabsTrigger value="timeline" className="px-3 font-mono text-xs">Timeline</TabsTrigger>
+          <TabsTrigger value="transcript" className="px-3 font-mono text-xs">Transcript</TabsTrigger>
         </TabsList>
         {/* Kept mounted, so its filters survive a look at the transcript. */}
         <TabsContent value="timeline" forceMount className="data-[state=inactive]:hidden">
