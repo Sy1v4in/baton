@@ -1,13 +1,12 @@
 import type { RunOutcome } from "../../../../shared/runs.ts";
-import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import { Pill, type Tone } from "@/components/Pill";
 
-const OUTCOME_TONE: Record<RunOutcome, string> = {
-  done: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
-  blocked: "bg-amber-500/10 text-amber-700 dark:text-amber-400",
-  failed: "bg-red-500/10 text-red-700 dark:text-red-400",
-  stopped: "bg-muted text-muted-foreground",
-  interrupted: "bg-violet-500/10 text-violet-700 dark:text-violet-400",
+const OUTCOME_TONE: Record<RunOutcome, Tone> = {
+  done: "ok",
+  blocked: "attention",
+  failed: "danger",
+  stopped: "dim",
+  interrupted: "dispatcher",
 };
 
 /**
@@ -17,18 +16,18 @@ const OUTCOME_TONE: Record<RunOutcome, string> = {
 export function RunOutcomeBadge({ outcome, presumedInterrupted = false }: { outcome: RunOutcome | undefined; presumedInterrupted?: boolean }) {
   if (outcome === undefined && presumedInterrupted) {
     return (
-      <Badge className={cn(OUTCOME_TONE.interrupted)} title="The board's dispatcher stopped ticking: nobody runs this agent any more">
+      <Pill tone={OUTCOME_TONE.interrupted} title="The board's dispatcher stopped ticking: nobody runs this agent any more">
         presumed interrupted
-      </Badge>
+      </Pill>
     );
   }
   if (outcome === undefined) {
     return (
-      <Badge className="bg-sky-500/10 text-sky-700 dark:text-sky-400">
-        <span className="size-1.5 animate-pulse rounded-full bg-sky-500" />
+      <Pill tone="live">
+        <span className="size-1.5 animate-pulse rounded-full bg-live" />
         running
-      </Badge>
+      </Pill>
     );
   }
-  return <Badge className={cn(OUTCOME_TONE[outcome])}>{outcome}</Badge>;
+  return <Pill tone={OUTCOME_TONE[outcome]}>{outcome}</Pill>;
 }

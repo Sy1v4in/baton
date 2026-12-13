@@ -12,7 +12,7 @@ export function RunTable({ runs }: { runs: RunRecord[] }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
-        <thead className="text-left text-xs text-muted-foreground">
+        <thead className="eyebrow bg-surface-2 text-left text-[10.5px]">
           <tr className="border-b border-border">
             <Th>Run</Th>
             <Th>Card</Th>
@@ -25,24 +25,24 @@ export function RunTable({ runs }: { runs: RunRecord[] }) {
         </thead>
         <tbody>
           {runs.map((run) => (
-            <tr key={run.id} className="border-b border-border last:border-0 hover:bg-muted/50">
+            <tr key={run.id} className="border-b border-border/60 transition-colors last:border-0 hover:bg-surface-2/60">
               <Td>
                 <RunLink id={run.id} />
               </Td>
               <Td>
                 <CardLink repository={run.repository} cardKey={run.cardKey}>
-                  <Mono className="text-muted-foreground">{run.cardKey}</Mono> {run.cardTitle}
+                  <Mono className="text-dim">{run.cardKey}</Mono> {run.cardTitle}
                 </CardLink>
               </Td>
               <Td className="text-muted-foreground">
-                {run.role} · <Mono>{`${run.model}@${run.harness}`}</Mono>
+                {run.role} <span className="text-dim">·</span> <Mono className="text-dim">{`${run.model}@${run.harness}`}</Mono>
               </Td>
               <Td>
                 <RunOutcomeBadge outcome={run.outcome} />
               </Td>
               <Td className="text-muted-foreground">{dateTime(run.startedAt)}</Td>
-              <Td className="tabular-nums">{run.endedAt ? duration(run.startedAt, run.endedAt) : "—"}</Td>
-              <Td>{run.pullRequestUrl ? <PullRequestLink url={run.pullRequestUrl} /> : "—"}</Td>
+              <Td className="font-mono text-xs tabular-nums">{run.endedAt ? duration(run.startedAt, run.endedAt) : <Empty />}</Td>
+              <Td>{run.pullRequestUrl ? <PullRequestLink url={run.pullRequestUrl} /> : <Empty />}</Td>
             </tr>
           ))}
         </tbody>
@@ -51,10 +51,14 @@ export function RunTable({ runs }: { runs: RunRecord[] }) {
   );
 }
 
+function Empty() {
+  return <span className="text-dim">—</span>;
+}
+
 function Th({ children }: { children: ReactNode }) {
-  return <th className="px-4 py-2 font-medium whitespace-nowrap">{children}</th>;
+  return <th className="px-4 py-2.5 font-normal whitespace-nowrap">{children}</th>;
 }
 
 function Td({ children, className }: { children: ReactNode; className?: string }) {
-  return <td className={cn("px-4 py-2 whitespace-nowrap", className)}>{children}</td>;
+  return <td className={cn("px-4 py-3 whitespace-nowrap", className)}>{children}</td>;
 }
