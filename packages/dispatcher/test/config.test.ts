@@ -19,7 +19,7 @@ describe("loadConfig", () => {
     expect(config.dispatcher.rules[0]).toMatchObject({ claim: "In Progress", success: "In Review" });
     expect(config.board.labels).toEqual({ delegated: "agent", autopilot: "autopilot", cloud: "agent:cloud" });
     expect(config.dispatcher.doneState).toBe("Done");
-    expect(config.dispatcher.backlogState).toBe("Backlog");
+    expect(config.dispatcher.waitingState).toBe("Ready");
     expect(config.dispatcher).not.toHaveProperty("label");
     expect(config.pollIntervalMs).toBe(30_000);
     expect(config.baseBranch).toBe("main");
@@ -111,13 +111,13 @@ describe("loadConfig with a GitHub board", () => {
     expect(config.board.description).toBe("GitHub project #1 on Sy1v4in/psst");
     expect(config.board.labels.delegated).toBe("ready-for-agent");
     expect(config.dispatcher.rules[0]).toMatchObject({
-      trigger: "Ready",
+      trigger: "Next",
       claim: "In progress",
       success: "In review",
       failure: "Blocked",
     });
     expect(config.dispatcher.doneState).toBe("Done");
-    expect(config.dispatcher.backlogState).toBe("Backlog");
+    expect(config.dispatcher.waitingState).toBe("Ready");
   });
 
   it("honours AGENT_LABEL over the board default", () => {

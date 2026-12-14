@@ -20,9 +20,9 @@ export type ConfiguredBoard = {
   description: string;
   /**
    * The board's own defaults: the rule state names match its Status options, `done` is the state a blocker must reach
-   * and `backlog` the only state autopilot promotes a sub-card from.
+   * and `waiting` the only state autopilot promotes a sub-card from.
    */
-  defaults: { claim: string; success: string; done: string; backlog: string };
+  defaults: { claim: string; success: string; done: string; waiting: string };
   /** The labels its cards express their needs with; the delegation label defaults to the board's own when `AGENT_LABEL` is unset. */
   labels: NeedLabels;
   /** How a pull request names the card so the board links the two: `#12` on GitHub, `MEN-123` on Linear. */
