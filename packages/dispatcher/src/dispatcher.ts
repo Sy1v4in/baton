@@ -856,6 +856,7 @@ export class Dispatcher {
   private async endRun(job: RunningJob, { closing, comment, label, next }: RunEnding): Promise<boolean> {
     try {
       await this.commentOnRun(job, comment, label);
+      if (closing.outcome === "done") await this.attribute(job);
       if (next !== undefined) {
         await this.moveRun(job, next);
         this.log.info(`${job.card.key}: ${job.rule.role} ${closing.outcome} -> "${next}"`);
@@ -867,6 +868,19 @@ export class Dispatcher {
       return false;
     } finally {
       await this.closeRun(job, closing);
+    }
+  }
+
+  /** Writes the Attribution of the run's role; cosmetic, so a failure is only logged. */
+  private async attribute(job: RunningJob): Promise<void> {
+    if (!this.board.attribute) return;
+    const { card, rule } = job;
+    const driver = `${rule.model}@${rule.harness}`;
+    try {
+      await this.board.attribute(card.id, rule.role, driver);
+      await this.record(job, "comment", `Attributed ${rule.role} work to ${driver}`);
+    } catch (error) {
+      this.log.warn(`${card.key}: could not attribute the ${rule.role} work: ${describe(error)}`);
     }
   }
 

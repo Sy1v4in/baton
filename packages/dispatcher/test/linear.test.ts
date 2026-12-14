@@ -313,6 +313,14 @@ describe("LinearBoard", () => {
     expect(calls[0]?.variables).toEqual({ issueId: "id-MEN-1", body: "**[agent:builder]**\n\nAll tests pass." });
   });
 
+  it("attributes a role's work with a comment naming its driver", async () => {
+    const { board, calls } = fakeLinear({ CreateComment: [{ data: { commentCreate: { success: true } } }] });
+
+    await board.attribute(cardId("id-MEN-1"), "builder", "sonnet@claude");
+
+    expect(calls[0]?.variables).toEqual({ issueId: "id-MEN-1", body: "**[agent:builder]**\n\n**Attribution (builder):** `sonnet@claude`" });
+  });
+
   it("has no claim step of its own: the dispatcher's \"Run started\" comment names the driver", () => {
     const board: Board = fakeLinear({}).board;
 
