@@ -22,8 +22,8 @@ export type DispatcherConfig = {
   maxConcurrent: number;
   /** The name of the board's done state: every state a blocker must reach before a card can start. */
   doneState: string;
-  /** The name of the board's backlog state: the only state autopilot promotes a spec's sub-cards from. */
-  backlogState: string;
+  /** The name of the board's waiting state: the only state autopilot promotes a spec's sub-cards from. */
+  waitingState: string;
 };
 
 /**
@@ -41,7 +41,7 @@ export function validateConfig(config: DispatcherConfig, boardStates: string[]):
     problems.push(`maxConcurrent must be a positive integer, got ${config.maxConcurrent}`);
   }
   if (!known.has(config.doneState)) problems.push(`the board has no done state "${config.doneState}"`);
-  if (!known.has(config.backlogState)) problems.push(`the board has no backlog state "${config.backlogState}"`);
+  if (!known.has(config.waitingState)) problems.push(`the board has no waiting state "${config.waitingState}"`);
 
   for (const rule of config.rules) {
     for (const state of [rule.trigger, rule.claim, rule.success, rule.failure]) {

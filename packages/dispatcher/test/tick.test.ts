@@ -6,7 +6,7 @@ import { type TickCommand, type TickEvent, tickDecider, type TickRules } from ".
 
 const builder: Rule = {
   role: "builder",
-  trigger: "Ready",
+  trigger: "Next",
   claim: "In Progress",
   success: "In Review",
   failure: "Blocked",
@@ -22,7 +22,7 @@ function card(id: string, overrides: Partial<Card> = {}): Card {
     repository: "acme/menu" as Repository,
     title: `Card ${id}`,
     description: "",
-    state: "Ready",
+    state: "Next",
     delegated: true,
     autopilot: false,
     target: "local",
@@ -37,9 +37,9 @@ function spec(overrides: Partial<Card> = {}): Card {
   return card("9", { hasSubCards: true, autopilot: true, ...overrides });
 }
 
-/** Spec MEN-9 as its sub-cards report it: delegated and under autopilot, in its backlog state. */
+/** Spec MEN-9 as its sub-cards report it: delegated and under autopilot, in its waiting state. */
 function parent(overrides: Partial<Parent> = {}): Parent {
-  return { id: "9" as CardId, key: "MEN-9" as CardKey, state: "Backlog", delegated: true, autopilot: true, ...overrides };
+  return { id: "9" as CardId, key: "MEN-9" as CardKey, state: "Ready", delegated: true, autopilot: true, ...overrides };
 }
 
 function blocker(state: string) {
@@ -55,7 +55,7 @@ function play(commands: TickCommand[], rules: Partial<TickRules> = {}): TickEven
   const { initialState, decide, evolve } = tickDecider({
     rules: [builder],
     doneState: "Done",
-    backlogState: "Backlog",
+    waitingState: "Ready",
     publishes: true,
     supports: () => true,
     ...rules,
@@ -118,11 +118,11 @@ describe("Triage of a card in a trigger state", () => {
     expect(requested).toHaveProperty("claimSpecFirst", undefined);
   });
 
-  it("claims a Ready spec once in a tick that also claims one of its sub-cards, whichever comes first", () => {
-    const readySpec = spec();
-    const subCard = card("1", { parent: parent({ state: "Ready" }) });
+  it("claims a Next spec once in a tick that also claims one of its sub-cards, whichever comes first", () => {
+    const nextSpec = spec();
+    const subCard = card("1", { parent: parent({ state: "Next" }) });
 
-    const [specFirst, specClaimed, subCardAfter] = play([triage(readySpec), { type: "ReportSpecClaim", card: readySpec }, triage(subCard)]);
+    const [specFirst, specClaimed, subCardAfter] = play([triage(nextSpec), { type: "ReportSpecClaim", card: nextSpec }, triage(subCard)]);
     expect(specFirst).toMatchObject([{ type: "SpecClaimRequested" }]);
     expect(specClaimed).toEqual([{ type: "SpecClaimed", specId: "9" }]);
     expect(subCardAfter?.[0]).toHaveProperty("claimSpecFirst", undefined);
@@ -130,7 +130,7 @@ describe("Triage of a card in a trigger state", () => {
     const [subCardFirst, started, specAfter] = play([
       triage(subCard),
       { type: "ReportStart", card: subCard, baseFetch: { status: "ok" }, specClaimed: "9" as CardId },
-      triage(readySpec),
+      triage(nextSpec),
     ]);
     expect(subCardFirst).toMatchObject([{ type: "RunRequested", claimSpecFirst: { id: "9" } }]);
     expect(started?.map((event) => event.type)).toEqual(["BaseFetched", "SpecClaimed", "RunStarted"]);
@@ -149,25 +149,25 @@ describe("Reconciliation of a spec in its claim state", () => {
     expect(decided(triage(claimed))).toEqual([{ type: "SpecReconciliationDue", card: claimed, rule: builder }]);
   });
 
-  it("promotes under autopilot only the delegated sub-cards waiting in the backlog state, with no open blocker and no sub-cards", () => {
-    const promotable = card("7", { state: "Backlog" });
+  it("promotes under autopilot only the delegated sub-cards waiting in the waiting state, with no open blocker and no sub-cards", () => {
+    const promotable = card("7", { state: "Ready" });
     const events = decided(
       subCards(
         card("1", { state: "Blocked" }),
         card("2", { state: "In Review" }),
         card("3", { state: "Done" }),
-        card("4", { state: "Backlog", delegated: false }),
-        card("5", { state: "Backlog", blockedBy: [blocker("Blocked")] }),
-        card("6", { state: "Backlog", hasSubCards: true }),
+        card("4", { state: "Ready", delegated: false }),
+        card("5", { state: "Ready", blockedBy: [blocker("Blocked")] }),
+        card("6", { state: "Ready", hasSubCards: true }),
         promotable,
       ),
     );
 
-    expect(events).toEqual([{ type: "SubCardPromotionRequested", subCard: promotable, trigger: "Ready" }]);
+    expect(events).toEqual([{ type: "SubCardPromotionRequested", subCard: promotable, trigger: "Next" }]);
   });
 
   it("promotes nothing without autopilot, and stays live while any of its sub-cards is not Done", () => {
-    const withoutAutopilot: TickCommand = { type: "ReportSubCards", card: { ...claimed, autopilot: false }, rule: builder, subCards: [card("1", { state: "Backlog" })] };
+    const withoutAutopilot: TickCommand = { type: "ReportSubCards", card: { ...claimed, autopilot: false }, rule: builder, subCards: [card("1", { state: "Ready" })] };
     expect(decided(withoutAutopilot)).toEqual([]);
     expect(decided(subCards(card("1", { state: "Done" }), card("2", { state: "In Review" })))).toEqual([]);
   });

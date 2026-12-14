@@ -86,7 +86,7 @@ export type TickRules = {
   rules: Rule[];
   doneState: string;
   /** The only state autopilot promotes a spec's sub-cards from. */
-  backlogState: string;
+  waitingState: string;
   /** Whether the dispatcher publishes and has integration branches: what lets specs and sub-cards land at all. */
   publishes: boolean;
   /** Whether the rule's harness runs on `target`. Asked before the claim: a card it cannot run is never claimed. */
@@ -94,7 +94,7 @@ export type TickRules = {
 };
 
 /** The decisions of one tick, card by card: which cards are ignored, wait, start, or are reconciled as specs. */
-export function tickDecider({ rules, doneState, backlogState, publishes, supports }: TickRules): Decider<TickState, TickCommand, TickEvent> {
+export function tickDecider({ rules, doneState, waitingState, publishes, supports }: TickRules): Decider<TickState, TickCommand, TickEvent> {
   const ruleByTrigger = new Map(rules.map((rule) => [rule.trigger, rule]));
   const ruleByClaim = new Map(rules.map((rule) => [rule.claim, rule]));
 
@@ -192,13 +192,13 @@ export function tickDecider({ rules, doneState, backlogState, publishes, support
   }
 
   /**
-   * Autopilot chains a spec: every delegated sub-card that waits in the backlog state, has no open blocker and is not
+   * Autopilot chains a spec: every delegated sub-card that waits in the waiting state, has no open blocker and is not
    * a nested spec is moved to the spec rule's trigger state, where the usual path picks it up on a later tick, within
    * the slots. Any other sub-card is never touched: a `Blocked`, `In review` or `Done` one is never re-run, one that is
    * not delegated is left to humans.
    */
   function frontierOf(subCards: Card[]): Card[] {
-    return subCards.filter((sub) => sub.state === backlogState && sub.delegated && !hasOpenBlocker(sub, doneState) && !sub.hasSubCards);
+    return subCards.filter((sub) => sub.state === waitingState && sub.delegated && !hasOpenBlocker(sub, doneState) && !sub.hasSubCards);
   }
 
   return { initialState, decide, evolve };
