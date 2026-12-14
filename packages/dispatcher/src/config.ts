@@ -58,7 +58,7 @@ export type AppConfig = {
 function defaultRules(states: ConfiguredBoard["defaults"], model: string, harness: HarnessName): Rule[] {
   const builder: Rule = {
     role: "builder",
-    trigger: "Ready",
+    trigger: "Next",
     claim: states.claim,
     success: states.success,
     failure: "Blocked",
@@ -93,7 +93,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       rules,
       maxConcurrent: positiveInt(env, "MAX_CONCURRENT", 2),
       doneState: board.defaults.done,
-      backlogState: board.defaults.backlog,
+      waitingState: board.defaults.waiting,
     },
   };
 }
