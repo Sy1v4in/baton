@@ -1094,6 +1094,28 @@ describe("Dispatcher status", () => {
     ]);
   });
 
+  it("gives the only free slot to the card in the rightmost state, whatever the listing order", async () => {
+    const { reader, dispatcher } = setup([card("1"), card("2", { state: "In Review" })], config({ rules: [builder, reviewer], maxConcurrent: 1 }));
+
+    await dispatcher.tick();
+
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toEqual([
+      { repository: "acme/menu", cardKey: "MEN-2", title: "Card 2", verdict: "running", runId: "acme/menu/MEN-2/1" },
+      { repository: "acme/menu", cardKey: "MEN-1", title: "Card 1", verdict: "waiting", reason: "no free slot" },
+    ]);
+  });
+
+  it("gives the only free slot to the card at the top of its column", async () => {
+    const { reader, dispatcher } = setup([card("3"), card("2")], config({ maxConcurrent: 1 }));
+
+    await dispatcher.tick();
+
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toEqual([
+      { repository: "acme/menu", cardKey: "MEN-3", title: "Card 3", verdict: "running", runId: "acme/menu/MEN-3/1" },
+      { repository: "acme/menu", cardKey: "MEN-2", title: "Card 2", verdict: "waiting", reason: "no free slot" },
+    ]);
+  });
+
   it("gives every trigger-state card it leaves alone the reason it is ignored, the board's and its own", async () => {
     const { board, runner, reader, dispatcher } = setup([], config(), {
       board: new OwnershipBoard(STATES, LABELS, [

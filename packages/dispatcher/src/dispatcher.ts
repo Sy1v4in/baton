@@ -206,7 +206,7 @@ export class Dispatcher {
     this.cancelMovedCards(listing);
     const { decide, evolve } = this.decider;
     let state = this.decider.initialState();
-    for (const card of [...listing.ignored, ...listing.cards]) {
+    for (const card of [...listing.ignored, ...(await this.byPriority(listing.cards))]) {
       const freeSlots = this.config.maxConcurrent - this.running.size;
       let command: TickCommand | undefined = { type: "Triage", card, running: this.running.has(card.id), freeSlots };
       while (command) {
@@ -218,6 +218,16 @@ export class Dispatcher {
     // An idle tick keeps reporting the latest fetch.
     if (state.baseFetch.status !== "untried") this.baseFetch = state.baseFetch.status;
     await this.writeStatus([...state.waiting, ...state.ignored]);
+  }
+
+  /**
+   * Slots go to the cards nearest the end of the board: the rightmost states first, in the board's own order of
+   * states, then a column from top to bottom, which is the order the adapter lists it in (the sort is stable).
+   */
+  private async byPriority(cards: Card[]): Promise<Card[]> {
+    const states = await this.board.states();
+    const rank = (card: Card) => states.indexOf(card.state);
+    return [...cards].sort((a, b) => rank(b) - rank(a));
   }
 
   /** Lists the watched cards. A failed poll still says the dispatcher is alive, and why nothing moves, then throws. */

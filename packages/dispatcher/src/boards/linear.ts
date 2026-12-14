@@ -10,7 +10,7 @@ const PAGE_SIZE = 100;
 const WORKFLOW_STATES = `
   query WorkflowStates($teamKey: String!) {
     workflowStates(filter: { team: { key: { eq: $teamKey } } }, first: 250) {
-      nodes { id name }
+      nodes { id name position }
     }
   }`;
 
@@ -170,10 +170,10 @@ export class LinearBoard implements Board {
   }
 
   private stateIdsByName(): Promise<Map<string, string>> {
-    this.stateIds ??= this.request<{ workflowStates: { nodes: { id: string; name: string }[] } }>(WORKFLOW_STATES, {
+    this.stateIds ??= this.request<{ workflowStates: { nodes: { id: string; name: string; position?: number }[] } }>(WORKFLOW_STATES, {
       teamKey: this.teamKey,
     })
-      .then((data) => new Map(data.workflowStates.nodes.map((state) => [state.name, state.id])))
+      .then((data) => new Map([...data.workflowStates.nodes].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)).map((state) => [state.name, state.id])))
       .catch((error: unknown) => {
         this.stateIds = undefined;
         throw error;
