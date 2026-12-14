@@ -118,6 +118,11 @@ export interface Board {
    * the assignees, leaving any other assignee. Boards without ownership markers omit it.
    */
   release?(cardId: CardId): Promise<void>;
+  /**
+   * Records on the card the Attribution of a role's work: the driver (`model@harness`) whose run ended `done`,
+   * replacing the role's previous one. Each adapter chooses its form; it never takes part in the dispatch predicate.
+   */
+  attribute?(cardId: CardId, role: string, driver: string): Promise<void>;
   /** A spec's sub-cards, in every state, delegated or not. */
   subCards(cardId: CardId): Promise<Card[]>;
 }

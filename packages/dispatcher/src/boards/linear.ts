@@ -156,6 +156,11 @@ export class LinearBoard implements Board {
     if (!data.commentCreate.success) throw new Error(`Linear refused the comment on ${cardId}`);
   }
 
+  /** Linear has no field per role: the Attribution is a comment naming the role's driver. */
+  async attribute(cardId: CardId, role: string, driver: string): Promise<void> {
+    await this.comment(cardId, `**Attribution (${role}):** \`${driver}\``, role);
+  }
+
   /** A spec's sub-cards, in every state, delegated or not: its children, following every page. */
   async subCards(cardId: CardId): Promise<Card[]> {
     const nodes: IssueNode[] = [];

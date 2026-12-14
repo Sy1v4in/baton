@@ -48,6 +48,7 @@ const projectFields = {
               ],
             },
             { name: "Driver", id: "PVTF_lAHOAArp6s4Bu-oxzhtAyes" },
+            { name: "Built by", id: "PVTF_builtby" },
           ],
         },
       },
@@ -322,6 +323,24 @@ describe("GitHubBoard", () => {
       itemId: "item-7",
       fieldId: "PVTF_lAHOAArp6s4Bu-oxzhtAyes",
       text: "sonnet",
+    });
+  });
+
+  it("attributes a role's work by writing its own project field", async () => {
+    const { board, calls } = fakeGitHub({
+      ProjectFields: [projectFields],
+      ListItems: [itemsPage([issueItem({ number: 7 })])],
+      SetDriver: [{ data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: "item-7" } } } }],
+    });
+    await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
+
+    await board.attribute(cardId("issue-7"), "builder", "sonnet@claude");
+
+    expect(calls.find((call) => call.query.includes("SetDriver"))?.variables).toEqual({
+      projectId: "PVT_kwHOAArp6s4Bu-ox",
+      itemId: "item-7",
+      fieldId: "PVTF_builtby",
+      text: "sonnet@claude",
     });
   });
 

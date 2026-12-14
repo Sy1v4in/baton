@@ -183,6 +183,7 @@ class FakeIntegration implements IntegrationBranches {
 class ClaimBoard extends InMemoryBoard {
   readonly claims: { cardId: string; driver: string }[] = [];
   readonly releases: string[] = [];
+  readonly attributions: { cardId: string; role: string; driver: string }[] = [];
   failRelease = false;
 
   async release(cardId: string): Promise<void> {
@@ -192,6 +193,10 @@ class ClaimBoard extends InMemoryBoard {
 
   async claim(cardId: string, driver: string): Promise<void> {
     this.claims.push({ cardId, driver });
+  }
+
+  async attribute(cardId: string, role: string, driver: string): Promise<void> {
+    this.attributions.push({ cardId, role, driver });
   }
 }
 
@@ -523,6 +528,22 @@ describe("Dispatcher", () => {
     await dispatcher.tick();
 
     expect(board.releases).toEqual(["1"]);
+  });
+
+  it("attributes the role's work to its driver when the run ends done", async () => {
+    const { board, runner, dispatcher } = setup([card("1")], config(), { board: new ClaimBoard(STATES, LABELS, [card("1")]) });
+    await dispatcher.tick();
+    runner.runFor("1").finish(outcome("done", "Added the endpoint."));
+    await dispatcher.idle();
+    expect(board.attributions).toEqual([{ cardId: "1", role: "builder", driver: "sonnet@claude" }]);
+  });
+
+  it("writes no attribution when the run ends blocked", async () => {
+    const { board, runner, dispatcher } = setup([card("1")], config(), { board: new ClaimBoard(STATES, LABELS, [card("1")]) });
+    await dispatcher.tick();
+    runner.runFor("1").finish(outcome("blocked", "Need info."));
+    await dispatcher.idle();
+    expect(board.attributions).toEqual([]);
   });
 
   it("logs a failed release and keeps the run's ending", async () => {

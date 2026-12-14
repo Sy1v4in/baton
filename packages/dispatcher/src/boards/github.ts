@@ -111,6 +111,14 @@ const SET_DRIVER = `
     }) { projectV2Item { id } }
   }`;
 
+/** The project's text field holding the Attribution of each agent role's work. */
+const ATTRIBUTION_FIELDS: Record<string, string> = {
+  griller: "Grilled by",
+  builder: "Built by",
+  reviewer: "Reviewed by",
+  integrator: "Integrated by",
+};
+
 type FieldNode = { name: string; id: string; options?: { id: string; name: string }[] };
 
 type ProjectInfo = {
@@ -118,6 +126,7 @@ type ProjectInfo = {
   statusFieldId: string;
   optionIdByName: Map<string, string>;
   driverFieldId: string | null;
+  fieldIdByName: Map<string, string>;
 };
 
 type IssueContent = {
@@ -316,6 +325,20 @@ export class GitHubBoard implements Board {
     });
   }
 
+  async attribute(cardId: CardId, role: string, driver: string): Promise<void> {
+    const name = ATTRIBUTION_FIELDS[role];
+    if (!name) throw new Error(`No attribution field for the ${role} role`);
+    const info = await this.projectInfo();
+    const fieldId = info.fieldIdByName.get(name);
+    if (!fieldId) throw new Error(`GitHub project ${this.projectNumber} has no "${name}" field`);
+    await this.request<{ updateProjectV2ItemFieldValue: { projectV2Item: { id: string } } }>(SET_DRIVER, {
+      projectId: info.projectId,
+      itemId: await this.itemId(cardId),
+      fieldId,
+      text: driver,
+    });
+  }
+
   async release(cardId: CardId): Promise<void> {
     const info = await this.projectInfo();
     const [viewerData, itemId] = await Promise.all([
@@ -370,6 +393,7 @@ export class GitHubBoard implements Board {
           statusFieldId: status.id,
           optionIdByName: new Map(status.options.map((option) => [option.name, option.id])),
           driverFieldId: driver?.id ?? null,
+          fieldIdByName: new Map(data.user.projectV2.fields.nodes.map((node) => [node.name, node.id])),
         };
       })
       .catch((error: unknown) => {
