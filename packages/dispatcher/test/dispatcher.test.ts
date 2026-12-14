@@ -182,6 +182,13 @@ class FakeIntegration implements IntegrationBranches {
 /** A board that records its ownership markers, as the GitHub adapter does. */
 class ClaimBoard extends InMemoryBoard {
   readonly claims: { cardId: string; driver: string }[] = [];
+  readonly releases: string[] = [];
+  failRelease = false;
+
+  async release(cardId: string): Promise<void> {
+    if (this.failRelease) throw new Error("release refused");
+    this.releases.push(cardId);
+  }
 
   async claim(cardId: string, driver: string): Promise<void> {
     this.claims.push({ cardId, driver });
@@ -484,6 +491,49 @@ describe("Dispatcher", () => {
     await dispatcher.tick();
 
     expect(board.claims).toEqual([{ cardId: "1", driver: "sonnet@claude" }]);
+  });
+
+  it.each([
+    ["done", () => outcome("done", "Added the endpoint.")],
+    ["blocked", () => outcome("blocked", "Need info.")],
+  ])("releases the card when its run ends %s", async (_name, make) => {
+    const { board, runner, dispatcher } = setup([card("1")], config(), { board: new ClaimBoard(STATES, LABELS, [card("1")]) });
+    await dispatcher.tick();
+    expect(board.releases).toEqual([]);
+
+    runner.runFor("1").finish(make());
+    await dispatcher.idle();
+
+    expect(board.releases).toEqual(["1"]);
+  });
+
+  it("releases the card when its agent fails", async () => {
+    const { board, runner, dispatcher } = setup([card("1")], config(), { board: new ClaimBoard(STATES, LABELS, [card("1")]) });
+    await dispatcher.tick();
+
+    runner.runFor("1").crash(new Error("boom"));
+    await dispatcher.idle();
+
+    expect(board.releases).toEqual(["1"]);
+  });
+
+  it("releases the stale claim of an interrupted run", async () => {
+    const { board, dispatcher } = setup([], config(), { board: new ClaimBoard(STATES, LABELS, [card("1", { state: "In Progress" })]) });
+
+    await dispatcher.tick();
+
+    expect(board.releases).toEqual(["1"]);
+  });
+
+  it("logs a failed release and keeps the run's ending", async () => {
+    const { board, runner, dispatcher } = setup([card("1")], config(), { board: new ClaimBoard(STATES, LABELS, [card("1")]) });
+    board.failRelease = true;
+    await dispatcher.tick();
+
+    runner.runFor("1").finish(outcome("done", "Added the endpoint."));
+    await dispatcher.idle();
+
+    expect(board.card(cardId("1")).state).toBe("In Review");
   });
 
   it("sends cards carrying the cloud label to the cloud sandbox", async () => {

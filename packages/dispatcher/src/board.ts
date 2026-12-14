@@ -112,6 +112,12 @@ export interface Board {
    * Boards without ownership markers omit it and the dispatcher skips it.
    */
   claim?(cardId: CardId, driver: string): Promise<void>;
+  /**
+   * Counterpart of `claim`, run when a run closes whatever its outcome: clears the ownership markers the claim wrote,
+   * so they only mean that a run holds the card now. On GitHub it empties the Driver and removes the token owner from
+   * the assignees, leaving any other assignee. Boards without ownership markers omit it.
+   */
+  release?(cardId: CardId): Promise<void>;
   /** A spec's sub-cards, in every state, delegated or not. */
   subCards(cardId: CardId): Promise<Card[]>;
 }
