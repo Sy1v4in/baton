@@ -94,6 +94,16 @@ const ADD_ASSIGNEES = `
     addAssigneesToAssignable(input: { assignableId: $issueId, assigneeIds: $userIds }) { assignable { assignees { totalCount } } }
   }`;
 
+const REMOVE_ASSIGNEES = `
+  mutation RemoveAssignees($issueId: ID!, $userIds: [ID!]!) {
+    removeAssigneesFromAssignable(input: { assignableId: $issueId, assigneeIds: $userIds }) { assignable { assignees { totalCount } } }
+  }`;
+
+const CLEAR_DRIVER = `
+  mutation ClearDriver($projectId: ID!, $itemId: ID!, $fieldId: ID!) {
+    clearProjectV2ItemFieldValue(input: { projectId: $projectId, itemId: $itemId, fieldId: $fieldId }) { projectV2Item { id } }
+  }`;
+
 const SET_DRIVER = `
   mutation SetDriver($projectId: ID!, $itemId: ID!, $fieldId: ID!, $text: String!) {
     updateProjectV2ItemFieldValue(input: {
@@ -304,6 +314,36 @@ export class GitHubBoard implements Board {
       fieldId: info.driverFieldId,
       text: driver,
     });
+  }
+
+  async release(cardId: CardId): Promise<void> {
+    const info = await this.projectInfo();
+    const [viewerData, itemId] = await Promise.all([
+      this.request<{ viewer: { id: string; login: string } }>(VIEWER, {}),
+      this.itemId(cardId),
+    ]);
+    // Both are attempted: a failed unassign must not leave the Driver behind, which keeps the card ignored.
+    const failures: unknown[] = [];
+    try {
+      await this.request<{ removeAssigneesFromAssignable: { assignable: { assignees: { totalCount: number } } } }>(REMOVE_ASSIGNEES, {
+        issueId: cardId,
+        userIds: [viewerData.viewer.id],
+      });
+    } catch (error) {
+      failures.push(error);
+    }
+    if (info.driverFieldId) {
+      try {
+        await this.request<{ clearProjectV2ItemFieldValue: { projectV2Item: { id: string } } }>(CLEAR_DRIVER, {
+          projectId: info.projectId,
+          itemId,
+          fieldId: info.driverFieldId,
+        });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) throw failures[0];
   }
 
   /**

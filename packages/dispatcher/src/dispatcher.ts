@@ -558,6 +558,8 @@ export class Dispatcher {
       rule.role,
     );
     await this.board.moveCard(card.id, rule.failure);
+    // Its interrupted run was closed at startup: no run holds the card any more.
+    await this.release(card);
   }
 
   /** The link to the card's latest run, or nothing without a dashboard URL or a recorded run. */
@@ -663,7 +665,18 @@ export class Dispatcher {
         command = await this.carryOutRun(job, rule, events);
       }
     } finally {
+      await this.release(job.card);
       this.running.delete(job.card.id);
+    }
+  }
+
+  /** Frees a card whose run is closed: the ownership markers say only that a run holds it now. A failure is only logged. */
+  private async release(card: Card): Promise<void> {
+    if (!this.board.release) return;
+    try {
+      await this.board.release(card.id);
+    } catch (error) {
+      this.log.warn(`${card.key}: could not release the card: ${describe(error)}`);
     }
   }
 
