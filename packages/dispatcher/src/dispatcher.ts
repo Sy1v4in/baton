@@ -191,7 +191,7 @@ export class Dispatcher {
     this.decider = tickDecider({
       rules: config.rules,
       doneState: config.doneState,
-      backlogState: config.backlogState,
+      waitingState: config.waitingState,
       publishes: this.publisher !== undefined && this.integration !== undefined,
       supports: (rule, target) => runner.supports(rule, target),
     });
@@ -334,7 +334,7 @@ export class Dispatcher {
   private async promote(subCard: Card, trigger: string): Promise<void> {
     try {
       await this.board.moveCard(subCard.id, trigger);
-      this.log.info(`${subCard.key}: autopilot "${this.config.backlogState}" -> "${trigger}"`);
+      this.log.info(`${subCard.key}: autopilot "${this.config.waitingState}" -> "${trigger}"`);
     } catch (error) {
       this.log.error(`${subCard.key}: could not promote the sub-card: ${describe(error)}`);
     }

@@ -308,7 +308,8 @@ export class GitHubBoard implements Board {
 
   /**
    * Cards are issues: every read of the project maps each of its issues to its item, watched or not, so a card the
-   * dispatcher has seen can be moved even when it is not listed (a spec in Backlog, a sub-card autopilot promotes).
+   * dispatcher has seen can be moved even when it is not listed (a spec in Backlog, a sub-card in Ready that
+   * autopilot promotes).
    */
   private async itemId(cardId: CardId): Promise<string> {
     const itemId = this.itemIdByIssueId.get(cardId);
@@ -411,7 +412,7 @@ export const github: BoardModule = {
     return {
       id: `github:${owner}/projects/${projectNumber}` as BoardId,
       description: `GitHub project #${projectNumber} on ${owner}/${repo}`,
-      defaults: { claim: "In progress", success: "In review", done: "Done", backlog: "Backlog" },
+      defaults: { claim: "In progress", success: "In review", done: "Done", waiting: "Ready" },
       labels,
       // The card is an issue of the repository the pull request is opened on.
       cardReference: (card) => `#${card.key}`,

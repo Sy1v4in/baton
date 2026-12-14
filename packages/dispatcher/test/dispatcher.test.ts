@@ -21,11 +21,11 @@ import {
 } from "../src/dispatcher.ts";
 import type { DispatcherConfig, Rule, SandboxTarget } from "../src/rules.ts";
 
-const STATES = ["Backlog", "Ready", "In Progress", "In Review", "Reviewing", "Blocked", "Done"];
+const STATES = ["Backlog", "Ready", "Next", "In Progress", "In Review", "Reviewing", "Blocked", "Done"];
 
 const builder: Rule = {
   role: "builder",
-  trigger: "Ready",
+  trigger: "Next",
   claim: "In Progress",
   success: "In Review",
   failure: "Blocked",
@@ -51,7 +51,7 @@ const silent = { info() {}, warn() {}, error() {} };
 const LABELS: NeedLabels = { delegated: "agent", autopilot: "autopilot", cloud: "agent:cloud" };
 
 function card(id: string, overrides: Partial<StoredCard> = {}): StoredCard {
-  return { id: cardId(id), key: `MEN-${id}` as CardKey, title: `Card ${id}`, description: "", state: "Ready", labels: ["agent"], repository: "acme/menu" as Repository, blockedBy: [], hasSubCards: false, ...overrides };
+  return { id: cardId(id), key: `MEN-${id}` as CardKey, title: `Card ${id}`, description: "", state: "Next", labels: ["agent"], repository: "acme/menu" as Repository, blockedBy: [], hasSubCards: false, ...overrides };
 }
 
 /** Test ids are plain strings; branded where a card id is expected. */
@@ -60,7 +60,7 @@ function cardId(id: string): CardId {
 }
 
 function config(overrides: Partial<DispatcherConfig> = {}): DispatcherConfig {
-  return { rules: [builder], maxConcurrent: 2, doneState: "Done", backlogState: "Backlog", ...overrides };
+  return { rules: [builder], maxConcurrent: 2, doneState: "Done", waitingState: "Ready", ...overrides };
 }
 
 function outcome(status: AgentOutcome["status"], summary = "Did the work."): AgentOutcome {
@@ -259,12 +259,20 @@ describe("Dispatcher", () => {
     expect(runner.runs.map((run) => run.refreshesBefore)).toEqual([1, 1]);
   });
 
-  it("leaves the base alone on a tick that starts no agent", async () => {
-    const { base, dispatcher } = setup([card("1", { state: "Backlog" })]);
+  it("does not dispatch a delegated card in Ready, and claims it once it is moved to Next", async () => {
+    const { board, base, runner, dispatcher } = setup([card("1", { state: "Ready" })]);
 
     await dispatcher.tick();
 
+    expect(runner.runs).toHaveLength(0);
     expect(base.refreshes).toBe(0);
+    expect(board.card(cardId("1")).state).toBe("Ready");
+
+    await board.moveCard(cardId("1"), "Next");
+    await dispatcher.tick();
+
+    expect(runner.runs).toHaveLength(1);
+    expect(board.card(cardId("1")).state).toBe("In Progress");
   });
 
   it("starts no agent on a stale base: cards stay ready and the next tick tries again", async () => {
@@ -274,7 +282,7 @@ describe("Dispatcher", () => {
 
     await dispatcher.tick();
 
-    expect(board.card(cardId("1")).state).toBe("Ready");
+    expect(board.card(cardId("1")).state).toBe("Next");
     expect(runner.runs).toHaveLength(0);
     expect(errors).toEqual(["MEN-1: could not fetch the base branch origin/main: offline"]);
 
@@ -309,7 +317,7 @@ describe("Dispatcher", () => {
 
     await dispatcher.tick();
 
-    expect(board.card(cardId("1")).state).toBe("Ready");
+    expect(board.card(cardId("1")).state).toBe("Next");
     expect(runner.runs).toHaveLength(0);
   });
 
@@ -327,7 +335,7 @@ describe("Dispatcher", () => {
 
     await dispatcher.tick();
     expect(runner.runs).toHaveLength(2);
-    expect(board.card(cardId("3")).state).toBe("Ready");
+    expect(board.card(cardId("3")).state).toBe("Next");
 
     runner.runFor("1").finish(outcome("done"));
     // The slot frees once the run is closed, a little after the card has moved.
@@ -423,13 +431,13 @@ describe("Dispatcher", () => {
     await dispatcher.tick();
 
     // The human moved the card back without clearing its Driver: the board now ignores it.
-    await board.moveCard(cardId("1"), "Ready");
+    await board.moveCard(cardId("1"), "Next");
     await dispatcher.tick();
     await dispatcher.idle();
 
     expect(runner.runFor("1").signal.aborted).toBe(true);
-    expect(board.card(cardId("1")).state).toBe("Ready");
-    expect(board.comments.at(-1)?.markdown).toBe('Agent stopped: card was moved to "Ready" (ignored: Driver present).');
+    expect(board.card(cardId("1")).state).toBe("Next");
+    expect(board.comments.at(-1)?.markdown).toBe('Agent stopped: card was moved to "Next" (ignored: Driver present).');
   });
 
   it("names the watched state a running card was moved to when the board would dispatch it there", async () => {
@@ -521,13 +529,13 @@ describe("Dispatcher", () => {
 
     await dispatcher.tick();
 
-    expect(board.card(cardId("1")).state).toBe("Ready");
+    expect(board.card(cardId("1")).state).toBe("Next");
     expect(runner.runs.map((entry) => entry.job.card.id)).toEqual(["2"]);
   });
 });
 
 describe("Spec structure", () => {
-  it("claims a Ready spec with autopilot into In progress, running no builder and announcing it", async () => {
+  it("claims a Next spec with autopilot into In progress, running no builder and announcing it", async () => {
     const { board, runner, dispatcher } = setup(
       [card("1", { hasSubCards: true, labels: ["agent", "autopilot"] })],
       config(),
@@ -626,7 +634,7 @@ describe("Dispatcher records", () => {
     runner.runFor("1").finish(outcome("blocked"));
     await dispatcher.idle();
 
-    await board.moveCard(cardId("1"), "Ready");
+    await board.moveCard(cardId("1"), "Next");
     await dispatcher.tick();
 
     expect((await reader.listRuns()).map((run) => run.id).sort()).toEqual(["acme/menu/MEN-1/1", "acme/menu/MEN-1/2"]);
@@ -798,7 +806,7 @@ describe("Dispatcher records", () => {
     await dispatcher.idle();
 
     expect(await timelineOf(reader)).toEqual([
-      'dispatcher claim: Claimed: "Ready" -> "In Progress" (sonnet@claude, local sandbox)',
+      'dispatcher claim: Claimed: "Next" -> "In Progress" (sonnet@claude, local sandbox)',
       'dispatcher comment: Posted "Run started"',
       "dispatcher outcome: Agent reported done",
       "dispatcher publish: Published https://github.com/Sy1v4in/psst/pull/9",
@@ -865,7 +873,7 @@ describe("Dispatcher records", () => {
     await dispatcher.idle();
 
     expect(await timelineOf(reader)).toEqual([
-      'dispatcher claim: Claimed: "Ready" -> "In Progress" (sonnet@claude, local sandbox)',
+      'dispatcher claim: Claimed: "Next" -> "In Progress" (sonnet@claude, local sandbox)',
       'dispatcher comment: Posted "Run started"',
       "agent text: Reading the card.",
       "agent tool: npm test",
@@ -1015,6 +1023,16 @@ describe("Dispatcher status", () => {
     expect(status).not.toHaveProperty("lastPollFailure");
   });
 
+  it("leaves a Backlog card out of the dispatcher status: the pool is never read", async () => {
+    const { reader, dispatcher } = setup([card("1", { state: "Backlog" }), card("2")], config({ maxConcurrent: 3 }));
+
+    await dispatcher.tick();
+
+    expect((await reader.readStatus(BOARD_ID))?.verdicts).toEqual([
+      { repository: "acme/menu", cardKey: "MEN-2", title: "Card 2", verdict: "running", runId: "acme/menu/MEN-2/1" },
+    ]);
+  });
+
   it("gives a running card its run, and a card left without a free slot the reason it waits", async () => {
     const { reader, dispatcher } = setup([card("1"), card("2")], config({ maxConcurrent: 1 }));
 
@@ -1041,7 +1059,7 @@ describe("Dispatcher status", () => {
     runner.runFor("1").finish(outcome("blocked"));
     await dispatcher.idle();
     // Back to the trigger state with the Driver of its first run left.
-    await board.moveCard(cardId("1"), "Ready");
+    await board.moveCard(cardId("1"), "Next");
 
     await dispatcher.tick();
 
@@ -1176,7 +1194,7 @@ describe("Board guard", () => {
     await expect(dispatcher.takeBoard()).rejects.toThrow(
       `board ${BOARD_ID} is already watched by process ${otherLivePid} on ${hostname()}`,
     );
-    expect(board.card(cardId("1")).state).toBe("Ready");
+    expect(board.card(cardId("1")).state).toBe("Next");
     expect(runner.runs).toHaveLength(0);
   });
 
@@ -1272,14 +1290,14 @@ describe("Startup sweep", () => {
   });
 
   const STALE_CLAIM =
-    'No agent is working on this card (dispatcher restart or failed update). Work may exist on the branch. Move the card back to "Ready" to dispatch it again.';
+    'No agent is working on this card (dispatcher restart or failed update). Work may exist on the branch. Move the card back to "Next" to dispatch it again.';
 
   it("links the stale-claim comment to the card's latest run, and closes nothing more", async () => {
     const dir = recordsDir();
     const previous = await diedRunning(dir, [card("1")]);
     previous.runner.runFor("1").crash(new Error("out of memory"));
     await previous.dispatcher.idle();
-    await previous.board.moveCard(cardId("1"), "Ready");
+    await previous.board.moveCard(cardId("1"), "Next");
     await previous.dispatcher.tick();
     const { board, reader, dispatcher } = setup([card("1", { state: "In Progress" })], config(), {
       records: dir,
@@ -1455,7 +1473,7 @@ describe("Sub-card on its spec's integration branch", () => {
     runner.runFor("1").finish(outcome("done"));
     await vi.waitFor(() => expect(runner.runs).toHaveLength(2));
     // The card in conflict still holds the only slot: no new slot was taken by its integrator.
-    expect(board.card(cardId("2")).state).toBe("Ready");
+    expect(board.card(cardId("2")).state).toBe("Next");
     runner.runs[1]!.finish({ status: "done", summary: "Resolved.", branch: "agent/men-1", commits: [] });
     await dispatcher.idle();
     expect(board.card(cardId("1")).state).toBe("Done");
@@ -1508,14 +1526,14 @@ describe("Sub-card on its spec's integration branch", () => {
     expect(runs.map((run) => run.role)).toEqual(["builder", "integrator"]);
   });
 
-  it("leaves a sub-card in Ready while its integration branch cannot be ensured, claiming neither it nor its spec", async () => {
+  it("leaves a sub-card in Next while its integration branch cannot be ensured, claiming neither it nor its spec", async () => {
     const { publisher, integration } = publishing();
     integration.ensureFailure = new Error("could not reach origin");
     const { board, runner, reader, dispatcher } = setup(specWith("Backlog", subCard("1")), config(), { publisher, integration });
 
     await dispatcher.tick();
 
-    expect(board.card(cardId("1")).state).toBe("Ready");
+    expect(board.card(cardId("1")).state).toBe("Next");
     expect(board.card(cardId("9")).state).toBe("Backlog");
     expect(runner.runs).toHaveLength(0);
     expect((await reader.readStatus(BOARD_ID))?.verdicts).toContainEqual({
@@ -1621,7 +1639,7 @@ describe("Sub-card without autopilot", () => {
 
     await dispatcher.tick();
 
-    expect(board.card(cardId("2")).state).toBe("Ready");
+    expect(board.card(cardId("2")).state).toBe("Next");
     expect(runner.runs).toEqual([]);
     expect((await reader.readStatus(BOARD_ID))?.verdicts).toContainEqual({
       repository: "acme/menu",
@@ -1648,7 +1666,7 @@ describe("Sub-card without autopilot", () => {
     expect(board.card(cardId("9")).state).toBe("In Progress");
     expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1"]);
     expect(runner.runFor("1").job.base).toBe("origin/main");
-    expect(board.card(cardId("2")).state).toBe("Ready");
+    expect(board.card(cardId("2")).state).toBe("Next");
     expect((await reader.readStatus(BOARD_ID))?.verdicts).toContainEqual({
       repository: "acme/menu",
       cardKey: "MEN-2",
@@ -1690,12 +1708,12 @@ describe("A spec that is not delegated", () => {
 
   it("never promotes the sub-cards of the spec in its claim state, even with autopilot", async () => {
     const { publisher, integration } = publishing();
-    const { board, runner, dispatcher } = setup(specNotDelegated("In Progress", backlogSubCard("1")), config(), { publisher, integration });
+    const { board, runner, dispatcher } = setup(specNotDelegated("In Progress", waitingSubCard("1")), config(), { publisher, integration });
 
     await dispatcher.tick();
     await dispatcher.tick();
 
-    expect(board.card(cardId("1")).state).toBe("Backlog");
+    expect(board.card(cardId("1")).state).toBe("Ready");
     expect(runner.runs).toEqual([]);
   });
 
@@ -1705,7 +1723,7 @@ describe("A spec that is not delegated", () => {
   ])("never finishes the spec once its sub-cards are all Done (no $instead)", async ({ undelivered }) => {
     const { publisher, integration } = publishing();
     integration.undeliveredWork = undelivered;
-    const { board, runner, dispatcher } = setup(specNotDelegated("In Progress", backlogSubCard("1", { state: "Done" })), config(), {
+    const { board, runner, dispatcher } = setup(specNotDelegated("In Progress", waitingSubCard("1", { state: "Done" })), config(), {
       publisher,
       integration,
     });
@@ -1719,14 +1737,14 @@ describe("A spec that is not delegated", () => {
     expect(publisher.calls).toEqual([]);
   });
 
-  it("never claims the spec from Ready, even with autopilot", async () => {
+  it("never claims the spec from Next, even with autopilot", async () => {
     const { publisher, integration } = publishing();
-    const { board, reader, dispatcher } = setup(specNotDelegated("Ready", subCard("1", { state: "Backlog" })), config(), { publisher, integration });
+    const { board, reader, dispatcher } = setup(specNotDelegated("Next", subCard("1", { state: "Ready" })), config(), { publisher, integration });
 
     await dispatcher.tick();
 
-    expect(board.card(cardId("9")).state).toBe("Ready");
-    expect(board.card(cardId("1")).state).toBe("Backlog");
+    expect(board.card(cardId("9")).state).toBe("Next");
+    expect(board.card(cardId("1")).state).toBe("Ready");
     expect(board.comments).toEqual([]);
     expect((await reader.readStatus(BOARD_ID))?.verdicts).toContainEqual({
       repository: "acme/menu",
@@ -1764,29 +1782,29 @@ function autopilotSpec(subCards: StoredCard[], labels = ["agent", "autopilot"]):
   return [card("9", { state: "In Progress", hasSubCards: true, labels }), ...subCards];
 }
 
-/** A sub-card of the spec in its claim state, waiting in the backlog state unless told otherwise. */
-function backlogSubCard(id: string, overrides: Partial<StoredCard> = {}): StoredCard {
-  return subCard(id, { state: "Backlog", parent: { id: cardId("9"), key: "MEN-9" as CardKey, state: "In Progress" }, ...overrides });
+/** A sub-card of the spec in its claim state, waiting in the waiting state unless told otherwise. */
+function waitingSubCard(id: string, overrides: Partial<StoredCard> = {}): StoredCard {
+  return subCard(id, { state: "Ready", parent: { id: cardId("9"), key: "MEN-9" as CardKey, state: "In Progress" }, ...overrides });
 }
 
 describe("Autopilot", () => {
-  it("moves a spec's promotable sub-cards from the backlog state to Ready, then starts them in parallel within the slots", async () => {
+  it("moves a spec's promotable sub-cards from the waiting state to Next, then starts them in parallel within the slots", async () => {
     const { publisher, integration } = publishing();
     const { board, runner, reader, dispatcher } = setup(
-      autopilotSpec([backlogSubCard("1"), backlogSubCard("2"), backlogSubCard("3")]),
+      autopilotSpec([waitingSubCard("1"), waitingSubCard("2"), waitingSubCard("3")]),
       config(),
       { publisher, integration },
     );
 
     await dispatcher.tick();
 
-    expect(["1", "2", "3"].map((id) => board.card(cardId(id)).state)).toEqual(["Ready", "Ready", "Ready"]);
+    expect(["1", "2", "3"].map((id) => board.card(cardId(id)).state)).toEqual(["Next", "Next", "Next"]);
     expect(runner.runs).toEqual([]);
 
     await dispatcher.tick();
 
     expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1", "2"]);
-    expect(board.card(cardId("3")).state).toBe("Ready");
+    expect(board.card(cardId("3")).state).toBe("Next");
     expect((await reader.readStatus(BOARD_ID))?.verdicts).toContainEqual({
       repository: "acme/menu",
       cardKey: "MEN-3",
@@ -1799,12 +1817,12 @@ describe("Autopilot", () => {
   it("promotes the next sub-card on the tick after its blocker is done", async () => {
     const { publisher, integration } = publishing();
     const { board, runner, dispatcher } = setup(
-      autopilotSpec([backlogSubCard("1"), backlogSubCard("2", { blockedBy: [{ key: "MEN-1" as CardKey, state: "Backlog" }] })]),
+      autopilotSpec([waitingSubCard("1"), waitingSubCard("2", { blockedBy: [{ key: "MEN-1" as CardKey, state: "Ready" }] })]),
       config(),
       { publisher, integration },
     );
     await dispatcher.tick();
-    expect(board.card(cardId("2")).state).toBe("Backlog");
+    expect(board.card(cardId("2")).state).toBe("Ready");
     await dispatcher.tick();
     runner.runFor("1").finish(outcome("done"));
     await dispatcher.idle();
@@ -1813,7 +1831,7 @@ describe("Autopilot", () => {
     board.add({ ...board.card(cardId("2")), blockedBy: [{ key: "MEN-1" as CardKey, state: "Done" }] });
 
     await dispatcher.tick();
-    expect(board.card(cardId("2")).state).toBe("Ready");
+    expect(board.card(cardId("2")).state).toBe("Next");
     await dispatcher.tick();
 
     expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1", "2"]);
@@ -1823,7 +1841,7 @@ describe("Autopilot", () => {
   it("stops promoting once the label is removed, while the running sub-card finishes and lands", async () => {
     const { publisher, integration } = publishing();
     const { board, runner, dispatcher } = setup(
-      autopilotSpec([backlogSubCard("1"), backlogSubCard("2", { blockedBy: [{ key: "MEN-1" as CardKey, state: "Backlog" }] })]),
+      autopilotSpec([waitingSubCard("1"), waitingSubCard("2", { blockedBy: [{ key: "MEN-1" as CardKey, state: "Ready" }] })]),
       config(),
       { publisher, integration },
     );
@@ -1839,7 +1857,7 @@ describe("Autopilot", () => {
     await dispatcher.tick();
 
     expect(board.card(cardId("1")).state).toBe("Done");
-    expect(board.card(cardId("2")).state).toBe("Backlog");
+    expect(board.card(cardId("2")).state).toBe("Ready");
     expect(board.card(cardId("9")).state).toBe("In Progress");
     expect(runner.runs.map((run) => run.job.card.id)).toEqual(["1"]);
   });
@@ -1847,14 +1865,14 @@ describe("Autopilot", () => {
   it("promotes on the label named by the board's configuration", async () => {
     const { publisher, integration } = publishing();
     const { board, dispatcher } = setup([], config(), {
-      board: new InMemoryBoard(STATES, { ...LABELS, autopilot: "chain" }, autopilotSpec([backlogSubCard("1")], ["agent", "chain"])),
+      board: new InMemoryBoard(STATES, { ...LABELS, autopilot: "chain" }, autopilotSpec([waitingSubCard("1")], ["agent", "chain"])),
       publisher,
       integration,
     });
 
     await dispatcher.tick();
 
-    expect(board.card(cardId("1")).state).toBe("Ready");
+    expect(board.card(cardId("1")).state).toBe("Next");
   });
 });
 
@@ -1926,7 +1944,7 @@ describe("Closing a finished spec", () => {
     expect(integration.calls).toEqual([]);
     expect(publisher.calls).toEqual([]);
 
-    await board.moveCard(cardId("9"), "Ready");
+    await board.moveCard(cardId("9"), "Next");
     await dispatcher.tick(); // claims the spec back to In Progress
     await dispatcher.tick(); // reconciles it: every sub-card is done, so closing restarts
 
@@ -2027,7 +2045,7 @@ describe("Closing a finished spec", () => {
     expect(board.card(cardId("9")).state).toBe("Blocked");
     expect(board.comments.at(-1)?.markdown).toContain("Checks fail.");
 
-    await board.moveCard(cardId("9"), "Ready");
+    await board.moveCard(cardId("9"), "Next");
     await dispatcher.tick(); // claims the spec back to In Progress
     await dispatcher.tick(); // reconciles it: every sub-card is done, so closing restarts from the reviewer
 
@@ -2035,7 +2053,7 @@ describe("Closing a finished spec", () => {
     expect(runner.runsFor("9").map((run) => run.job.rule.role)).toEqual(["reviewer", "integrator", "reviewer"]);
   });
 
-  it("restarts closing from the reviewer when a spec blocked by an interrupted closing run is moved back to Ready", async () => {
+  it("restarts closing from the reviewer when a spec blocked by an interrupted closing run is moved back to Next", async () => {
     const { publisher, integration } = publishing();
     const dir = recordsDir();
     const writer = new RecordsWriter({ dir });
@@ -2059,7 +2077,7 @@ describe("Closing a finished spec", () => {
     await dispatcher.tick();
     expect(board.card(cardId("9")).state).toBe("Blocked");
 
-    await board.moveCard(cardId("9"), "Ready");
+    await board.moveCard(cardId("9"), "Next");
     await dispatcher.tick(); // claims the spec back to In Progress
     await dispatcher.tick(); // reconciles it: the interrupted run predates the human's move, so closing restarts
 
@@ -2180,16 +2198,19 @@ describe("Stopping a spec", () => {
     integration.calls.length = 0;
 
     // Moved to a watched state, where the board would dispatch it again: the comment still names where it went.
-    await board.moveCard(cardId("9"), "Ready");
+    await board.moveCard(cardId("9"), "Next");
     await dispatcher.tick();
     await dispatcher.idle();
 
     expect(integrator.signal.aborted).toBe(true);
     expect(runner.runFor("2").signal.aborted).toBe(true);
-    const stops = board.comments.filter((comment) => comment.markdown.startsWith("Agent stopped"));
-    expect(stops.map(({ cardId, author, markdown }) => ({ cardId, author, markdown }))).toEqual([
-      { cardId: "1", author: "integrator", markdown: 'Agent stopped: spec `MEN-9` was moved to "Ready".' },
-      { cardId: "2", author: "builder", markdown: 'Agent stopped: spec `MEN-9` was moved to "Ready".' },
+    const stops = board.comments
+      .filter((comment) => comment.markdown.startsWith("Agent stopped"))
+      .map(({ cardId, author, markdown }) => ({ cardId, author, markdown }))
+      .sort((a, b) => (a.cardId < b.cardId ? -1 : 1));
+    expect(stops).toEqual([
+      { cardId: "1", author: "integrator", markdown: 'Agent stopped: spec `MEN-9` was moved to "Next".' },
+      { cardId: "2", author: "builder", markdown: 'Agent stopped: spec `MEN-9` was moved to "Next".' },
     ]);
     expect((await reader.readRun("acme/menu/MEN-1/2"))?.run).toMatchObject({ role: "integrator", outcome: "stopped" });
     expect((await reader.readRun("acme/menu/MEN-2/1"))?.run.outcome).toBe("stopped");
@@ -2239,7 +2260,7 @@ describe("Stopping a spec", () => {
 
   it("never stops a sub-card's agent when its spec is delegated only after the sub-card's claim, then leaves the claim state", async () => {
     const { publisher, integration } = publishing();
-    const { board, runner, dispatcher } = setup(specNotDelegated("In Progress", backlogSubCard("1", { state: "Ready" })), config(), {
+    const { board, runner, dispatcher } = setup(specNotDelegated("In Progress", waitingSubCard("1", { state: "Next" })), config(), {
       publisher,
       integration,
     });
@@ -2260,7 +2281,7 @@ describe("Stopping a spec", () => {
 
   it("never stops a sub-card's agent when its spec that is not delegated leaves the claim state", async () => {
     const { publisher, integration } = publishing();
-    const { board, runner, dispatcher } = setup(specNotDelegated("In Progress", backlogSubCard("1", { state: "Ready" })), config(), {
+    const { board, runner, dispatcher } = setup(specNotDelegated("In Progress", waitingSubCard("1", { state: "Next" })), config(), {
       publisher,
       integration,
     });
