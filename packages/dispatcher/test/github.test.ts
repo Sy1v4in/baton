@@ -325,6 +325,26 @@ describe("GitHubBoard", () => {
     });
   });
 
+  it("releases a card by removing only the token owner and emptying the Driver field", async () => {
+    const { board, calls } = fakeGitHub({
+      ProjectFields: [projectFields],
+      ListItems: [itemsPage([issueItem({ number: 7, assignees: ["Sy1v4in", "human"], driver: "sonnet" })])],
+      Viewer: [viewer],
+      RemoveAssignees: [{ data: { removeAssigneesFromAssignable: { assignable: { assignees: { totalCount: 1 } } } } }],
+      ClearDriver: [{ data: { clearProjectV2ItemFieldValue: { projectV2Item: { id: "item-7" } } } }],
+    });
+    await board.listCards({ triggerStates: ["Ready"], claimStates: [] });
+
+    await board.release(cardId("issue-7"));
+
+    expect(calls.find((call) => call.query.includes("RemoveAssignees"))?.variables).toEqual({ issueId: "issue-7", userIds: ["U_owner"] });
+    expect(calls.find((call) => call.query.includes("ClearDriver"))?.variables).toEqual({
+      projectId: "PVT_kwHOAArp6s4Bu-ox",
+      itemId: "item-7",
+      fieldId: "PVTF_lAHOAArp6s4Bu-oxzhtAyes",
+    });
+  });
+
   it("reports a card's blockers with the state its book of issues holds on the project", async () => {
     const { board } = fakeGitHub({
       ProjectFields: [projectFields],
