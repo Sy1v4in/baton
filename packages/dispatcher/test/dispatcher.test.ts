@@ -1083,36 +1083,24 @@ describe("Dispatcher status", () => {
     ]);
   });
 
-  it("gives a running card its run, and a card left without a free slot the reason it waits", async () => {
-    const { reader, dispatcher } = setup([card("1"), card("2")], config({ maxConcurrent: 1 }));
+  it.each([
+    { slotGoesTo: "the first card, and the other the reason it waits", cards: [card("1"), card("2")], rules: [builder], running: "1", waiting: "2" },
+    {
+      slotGoesTo: "the card in the rightmost state, whatever the listing order",
+      cards: [card("1"), card("2", { state: "In Review" })],
+      rules: [builder, reviewer],
+      running: "2",
+      waiting: "1",
+    },
+    { slotGoesTo: "the card at the top of its column", cards: [card("3"), card("2")], rules: [builder], running: "3", waiting: "2" },
+  ])("gives the only free slot to $slotGoesTo", async ({ cards, rules, running, waiting }) => {
+    const { reader, dispatcher } = setup(cards, config({ rules, maxConcurrent: 1 }));
 
     await dispatcher.tick();
 
     expect((await reader.readStatus(BOARD_ID))?.verdicts).toEqual([
-      { repository: "acme/menu", cardKey: "MEN-1", title: "Card 1", verdict: "running", runId: "acme/menu/MEN-1/1" },
-      { repository: "acme/menu", cardKey: "MEN-2", title: "Card 2", verdict: "waiting", reason: "no free slot" },
-    ]);
-  });
-
-  it("gives the only free slot to the card in the rightmost state, whatever the listing order", async () => {
-    const { reader, dispatcher } = setup([card("1"), card("2", { state: "In Review" })], config({ rules: [builder, reviewer], maxConcurrent: 1 }));
-
-    await dispatcher.tick();
-
-    expect((await reader.readStatus(BOARD_ID))?.verdicts).toEqual([
-      { repository: "acme/menu", cardKey: "MEN-2", title: "Card 2", verdict: "running", runId: "acme/menu/MEN-2/1" },
-      { repository: "acme/menu", cardKey: "MEN-1", title: "Card 1", verdict: "waiting", reason: "no free slot" },
-    ]);
-  });
-
-  it("gives the only free slot to the card at the top of its column", async () => {
-    const { reader, dispatcher } = setup([card("3"), card("2")], config({ maxConcurrent: 1 }));
-
-    await dispatcher.tick();
-
-    expect((await reader.readStatus(BOARD_ID))?.verdicts).toEqual([
-      { repository: "acme/menu", cardKey: "MEN-3", title: "Card 3", verdict: "running", runId: "acme/menu/MEN-3/1" },
-      { repository: "acme/menu", cardKey: "MEN-2", title: "Card 2", verdict: "waiting", reason: "no free slot" },
+      { repository: "acme/menu", cardKey: `MEN-${running}`, title: `Card ${running}`, verdict: "running", runId: `acme/menu/MEN-${running}/1` },
+      { repository: "acme/menu", cardKey: `MEN-${waiting}`, title: `Card ${waiting}`, verdict: "waiting", reason: "no free slot" },
     ]);
   });
 
