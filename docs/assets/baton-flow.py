@@ -1,10 +1,11 @@
 """Generates docs/assets/baton-flow.svg: a looping CSS animation of one card's cycle.
 
-The SVG is the README's illustration. Edit this script rather than the SVG, then regenerate:
+The SVG is the README's illustration. Edit this script rather than the SVG, then regenerate it,
+next to this script:
 
-    python3 docs/assets/baton-flow.py docs/assets/baton-flow.svg
+    python3 docs/assets/baton-flow.py
 """
-import sys
+from pathlib import Path
 
 T = 20.0  # loop length, seconds
 FADE = 0.3
@@ -265,9 +266,9 @@ captions = [
     (16.0, 19.6, "7 · The dispatcher comments on the card and moves it to In review; the slot is free again"),
 ]
 body.append('<rect x="16" y="508" width="928" height="38" rx="8" class="caption-bg"/>')
-for start, end, line in captions:
+for index, (start, end, line) in enumerate(captions):
     name = anim_name()
-    if start == 0.0:
+    if index == 0:  # on screen when the loop starts
         frames = f"0%{{opacity:1}}{pct(end)}{{opacity:1}}{pct(end + FADE)}{{opacity:0}}100%{{opacity:0}}"
     else:
         frames = "".join(windows_keyframes([(start, end)]))
@@ -349,6 +350,6 @@ svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W
        'in a sandbox that holds no board or GitHub token. The agent commits on its own branch and reports its status '
        'and summary. The host pushes the branch, opens the pull request, comments on the card and moves it to In review.</desc>'
        f'<style>{STYLE}{"".join(css)}</style>{defs}{"".join(body)}</svg>\n')
-with open(sys.argv[1], "w") as output:
-    output.write(svg)
-print(len(svg), "bytes")
+output = Path(__file__).with_suffix(".svg")
+output.write_text(svg)
+print(f"{output}: {len(svg)} bytes")
